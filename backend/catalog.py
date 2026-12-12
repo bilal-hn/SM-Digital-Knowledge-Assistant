@@ -120,6 +120,16 @@ class Catalog:
             )
             return [dict(row) for row in rows]
 
+    def document_status(self, document_id: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT status FROM documents WHERE id = ?", (document_id,),
+            ).fetchone()
+        return row["status"] if row else None
+
+    def passages(self, document_id: str, offset: int, limit: int) -> list[dict]:
+        return self._vectors.passages(document_id, offset, limit)
+
     def search(self, query: str, document_ids: list[str] | None = None) -> list[dict]:
         query = query.strip()
         if not query:

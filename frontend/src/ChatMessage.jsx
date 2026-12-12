@@ -45,13 +45,19 @@ function Answer({ answer, sources, onSelectSource }) {
   )
 }
 
+const responseLabels = {
+  search: 'Search results',
+  chat: 'Answer',
+  extract: 'Technical details',
+}
+
 export default function ChatMessage({ result, onSelectSource }) {
   const { question, answer, sources, action } = result
   return (
     <article className="chat-message">
       <p className="question">{question}</p>
       <div className="response">
-        <h3>{action === 'search' ? 'Search results' : 'Answer'}</h3>
+        <h3>{responseLabels[action]}</h3>
         {answer && <Answer answer={answer} sources={sources} onSelectSource={onSelectSource} />}
         {sources.length > 0 ? (
           <ul className="source-list" aria-label="Sources">

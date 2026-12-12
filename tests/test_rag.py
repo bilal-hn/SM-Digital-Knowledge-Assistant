@@ -232,3 +232,11 @@ def test_provider_refuses_cleartext_remote_endpoints(monkeypatch):
 
     with pytest.raises(ProviderError, match="HTTPS"):
         provider([{"role": "user", "content": "An internal excerpt"}])
+
+
+def test_technical_output_requires_citations_for_claims_formatted_as_headings():
+    from backend.guardrails import check_output_rails
+
+    response = "## The proposal requires annual audits\n- Use the interface v2 [1]."
+    passage = {"chunk_id": "proposal:0"}
+    assert check_output_rails(response, [passage], headings=("Requirements",)) == ("", [])

@@ -22,7 +22,8 @@ Open `http://127.0.0.1:8000`. The API reference is at
 `http://127.0.0.1:8000/docs`. In PowerShell, activate with
 `.venv\Scripts\Activate.ps1` and copy the example with
 `Copy-Item .env.example .env`. For frontend development, leave the API
-running and use `npm --prefix frontend run dev` to start Vite.
+running and use `npm --prefix frontend run dev` to start Vite. If FastAPI uses a
+different port, set `SM_DEV_API_ORIGIN` to its loopback URL when starting Vite.
 
 The first indexing run may download the public
 `sentence-transformers/all-MiniLM-L6-v2` model. The application runs
@@ -32,18 +33,20 @@ directory while the server is stopped to preserve both uploads and vectors.
 
 ## Try it with sample documents
 
-1. Upload the sample PDF, DOCX, or TXT files from `samples/` and wait for **Ready**.
-2. Search for **rollback trigger** to find the matching excerpt in the release SOP.
-3. Use the document selector to narrow search and chat to a specific upload.
-4. After enabling chat, ask **When should the release team start a rollback?**
-   Open the answer’s citation to see the document name, location, and excerpt.
+1. Open `/home` to see sample workflows, then choose **Start chatting** to open `/chat`.
+2. Upload a sample PDF, DOCX, or TXT file and wait for **Ready**. You can open any ready file from the document list to browse its indexed passages, including after a restart.
+3. Search for **rollback trigger** to find the corresponding excerpt in the release SOP. Use the document selector to scope search or chat to one upload.
+4. Enable a model and ask **When should the release team start a rollback?** Open a citation to see its document, location, and excerpt.
+5. Select `atlas-technical-proposal.pdf` and choose **Extract technical details**. The assistant looks for requirements, integrations, dependencies, acceptance criteria, and risks supported by the proposal.
 
 Uploads are limited to 25 MB per file. PDF ingestion reads selectable text.
 For an image-only scan, run OCR before uploading. TXT files should use UTF-8.
 
 ## Enable chat answers
 
-Set all three values in `.env` and restart FastAPI.
+In `/chat`, open **Model settings** and enter the API base URL, model ID, and API key for an approved OpenAI-compatible provider. Save the settings to use that model. Settings entered through the interface expire when FastAPI stops.
+
+For settings that persist across restarts, set these variables in `.env` and restart FastAPI. Resetting the UI configuration restores those server defaults.
 
 | Variable | Value |
 | --- | --- |
@@ -53,8 +56,7 @@ Set all three values in `.env` and restart FastAPI.
 
 The server sends the question and selected excerpts to the configured endpoint.
 Use the supplied synthetic documents for initial trials. Obtain authorization
-before using a hosted endpoint with company documents. Keep keys in `.env` or
-your local environment. Run this single-user prototype on loopback with a
+before using a hosted endpoint with company documents. Keep persistent keys in `.env` or your local environment. Run this single-user prototype on loopback with a
 single server process.
 
 ## Checks and documentation

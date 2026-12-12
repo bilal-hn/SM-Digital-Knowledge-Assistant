@@ -23,6 +23,7 @@ def redact_secrets(text: str) -> str:
 def check_output_rails(
     generated_text: str,
     retrieved_chunks: list[dict],
+    *, headings: tuple[str, ...] = (),
 ) -> tuple[str, list[dict]]:
     """Bind cited labels only to the chunks used in the provider prompt."""
     sources_by_label = {
@@ -38,16 +39,18 @@ def check_output_rails(
     clean_text = _NUMERIC_BRACKETS.sub(lambda match: f"[{match[1].strip()}]", clean_text)
     if re.search(r"\[[1-9][0-9]*\]\(", clean_text):
         return "", []
-    if not _all_segments_are_cited(clean_text):
+    if not _all_segments_are_cited(clean_text, {heading.casefold() for heading in headings}):
         return "", []
 
     return clean_text, [sources_by_label[label] for label in labels]
 
 
-def _all_segments_are_cited(text: str) -> bool:
+def _all_segments_are_cited(text: str, headings: set[str]) -> bool:
     has_claim = False
     for line in text.splitlines():
-        if _HEADING.match(line):
+        is_heading = bool(_HEADING.match(line))
+        category = line.strip("#*: ").casefold()
+        if category in headings or (is_heading and not headings):
             continue
 
         line = _LIST_PREFIX.sub("", line)

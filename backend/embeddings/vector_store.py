@@ -71,14 +71,7 @@ class VectorStore:
                 include=["documents", "metadatas", "distances"],
             )
         return [
-            {
-                "document_id": metadata["document_id"],
-                "document_name": metadata["document_name"],
-                "location": metadata["location"],
-                "excerpt": excerpt,
-                "chunk_id": chunk_id,
-                "score": 1.0 - distance,
-            }
+            {**_source(chunk_id, excerpt, metadata), "score": 1.0 - distance}
             for chunk_id, excerpt, metadata, distance in zip(
                 results["ids"][0],
                 results["documents"][0],
@@ -87,3 +80,26 @@ class VectorStore:
                 strict=True,
             )
         ]
+
+    def passages(self, document_id: str, offset: int, limit: int) -> list[dict]:
+        # Chunk IDs retain extraction order for both existing and new uploads.
+        ids = [f"{document_id}::{index}" for index in range(offset + 1, offset + limit + 1)]
+        with self._collection_lock:
+            results = self._collection.get(ids=ids, include=["documents", "metadatas"])
+        passages = {
+            chunk_id: _source(chunk_id, excerpt, metadata)
+            for chunk_id, excerpt, metadata in zip(
+                results["ids"], results["documents"], results["metadatas"], strict=True,
+            )
+        }
+        return [passages[chunk_id] for chunk_id in ids if chunk_id in passages]
+
+
+def _source(chunk_id: str, excerpt: str, metadata: dict) -> dict:
+    return {
+        "document_id": metadata["document_id"],
+        "document_name": metadata["document_name"],
+        "location": metadata["location"],
+        "excerpt": excerpt,
+        "chunk_id": chunk_id,
+    }

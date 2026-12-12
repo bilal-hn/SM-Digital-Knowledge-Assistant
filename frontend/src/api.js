@@ -35,3 +35,19 @@ export function queryDocuments(action, question, documentId) {
     body: JSON.stringify(body),
   })
 }
+
+export const getDocumentPassages = (documentId, offset, signal) => request(`documents/${encodeURIComponent(documentId)}/passages?offset=${offset}`, { signal })
+
+export const saveConfig = (config) => request('config', {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(config),
+})
+
+export const resetConfig = () => request('config', { method: 'DELETE' })
+
+export const extractDocument = (documentId) => request('extract', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ document_ids: [documentId] }),
+})

@@ -1,15 +1,16 @@
 """Server-configured OpenAI-compatible chat completions transport."""
 
 import os
-from ipaddress import ip_address
 from collections.abc import Callable
+from dataclasses import dataclass, field
+from ipaddress import ip_address
 
 import httpx
 
 Provider = Callable[[list[dict[str, str]]], str]
 
 
-def _is_loopback(host: str) -> bool:
+def is_loopback_host(host: str) -> bool:
     if host == "localhost":
         return True
     try:
@@ -22,15 +23,48 @@ class ProviderError(RuntimeError):
     """The configured provider could not return a usable answer."""
 
 
+@dataclass(frozen=True)
+class ProviderSettings:
+    base_url: str = ""
+    model: str = ""
+    api_key: str = field(default="", repr=False)
+
+    @classmethod
+    def from_environment(cls) -> "ProviderSettings":
+        return cls(
+            base_url=os.getenv("SM_LLM_BASE_URL", "").strip(),
+            model=os.getenv("SM_LLM_MODEL", "").strip(),
+            api_key=os.getenv("SM_LLM_API_KEY", "").strip(),
+        )
+
+    def provider(self, transport: httpx.BaseTransport | None = None) -> Provider | None:
+        if not all((self.base_url, self.model, self.api_key)):
+            return None
+        return OpenAICompatibleProvider(self.base_url, self.model, self.api_key, transport)
+
+
 def provider_from_env(*, transport: httpx.BaseTransport | None = None) -> Provider | None:
-    base_url = os.getenv("SM_LLM_BASE_URL", "").strip()
-    model = os.getenv("SM_LLM_MODEL", "").strip()
-    api_key = os.getenv("SM_LLM_API_KEY", "").strip()
-    if not all((base_url, model, api_key)):
-        return None
+    return ProviderSettings.from_environment().provider(transport)
 
-    return OpenAICompatibleProvider(base_url, model, api_key, transport)
 
+def validate_base_url(base_url: str) -> httpx.URL:
+    try:
+        url = httpx.URL(base_url)
+    except (httpx.InvalidURL, ValueError):
+        raise ProviderError("The configured answer provider URL is invalid.") from None
+
+    if (
+        url.scheme not in ("https", "http")
+        or not url.host
+        or url.userinfo
+        or url.query
+        or url.fragment
+    ):
+        raise ProviderError("The configured answer provider URL is invalid.")
+
+    if url.scheme == "http" and not is_loopback_host(url.host):
+        raise ProviderError("Remote answer providers require HTTPS.")
+    return url
 
 class OpenAICompatibleProvider:
     def __init__(
@@ -68,19 +102,7 @@ class OpenAICompatibleProvider:
         return text
 
     def _completion_endpoint(self) -> httpx.URL:
-        url = httpx.URL(self._base_url)
-        if (
-            url.scheme not in ("https", "http")
-            or not url.host
-            or url.userinfo
-            or url.query
-            or url.fragment
-        ):
-            raise ProviderError("The configured answer provider URL is invalid.")
-
-        if url.scheme == "http" and not _is_loopback(url.host):
-            raise ProviderError("Remote answer providers require HTTPS.")
-
+        url = validate_base_url(self._base_url)
         path = url.path.rstrip("/")
         if not path.endswith("/chat/completions"):
             path += "/chat/completions"
