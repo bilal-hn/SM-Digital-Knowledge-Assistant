@@ -33,11 +33,3 @@ independently by future clients. The prototype has one local document collection
 An internal deployment should add organizational authentication and authorization,
 document access controls, a durable worker, and an approved model endpoint.
 
-## ScholarsMate code reused
-
-- `backend/ingestion/` and `backend/embeddings/` adapt the original layout
-  extraction, LangChain chunking and Chroma storage paths.
-- `backend/rag/` and `backend/guardrails/` adapt context assembly and input,
-  retrieval, and output checks for internal documents.
-- `frontend/` carries over the home composer and chat presentation in the
-  supplied SM Digital branding.
