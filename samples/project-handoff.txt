@@ -1,0 +1,8 @@
+# Atlas migration handoff
+
+## Milestones
+The first validation checkpoint is the staging restore drill. The Platform team owns the drill
+and publishes the checksum comparison in the shared handoff log.
+
+## Operations
+Run a smoke test of sign-in, document search, and audit export after each restore.

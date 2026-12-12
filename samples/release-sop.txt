@@ -1,0 +1,9 @@
+# Release approval SOP
+
+## Pre-release validation
+Record the commit hash, test report, rollback owner, and rollback command in the release ticket.
+The release manager must obtain sign-off from QA and Operations before scheduling production deployment.
+
+## Rollback trigger
+Start a rollback if the production error rate exceeds 2 percent for five consecutive minutes.
+The incident lead records the rollback start time and posts an update in the release channel.

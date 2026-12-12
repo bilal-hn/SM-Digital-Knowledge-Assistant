@@ -1,0 +1,11 @@
+chromadb>=1.0,<2
+fastapi>=0.110,<1
+httpx>=0.28,<1
+langchain-core>=1,<2
+langchain-text-splitters>=1,<2
+PyMuPDF>=1.26,<2
+python-docx>=1.2,<2
+python-dotenv>=1,<2
+python-multipart>=0.0.20,<1
+sentence-transformers>=5,<7
+uvicorn>=0.30,<1
