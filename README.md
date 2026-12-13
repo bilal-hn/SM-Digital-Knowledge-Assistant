@@ -39,6 +39,10 @@ directory while the server is stopped to preserve both uploads and vectors.
 4. Open **Search** in the sidebar to find passages across previous uploads. Select a document in a chat to narrow a search or question further.
 5. Open **API keys**, add a provider key, and select a model in the composer. To try extraction, add `atlas-technical-proposal.pdf`, select it, and choose **Extract technical details**. Open a citation to verify its source excerpt.
 
+## Demonstration
+
+[Watch the local prototype demo](docs/demonstration.webm). It uses the included synthetic release SOP to show upload, document search, and opening a source excerpt without configuring an external model.
+
 Uploads are limited to 25 MB per file. PDF ingestion reads selectable text.
 For an image-only scan, run OCR before uploading. TXT files should use UTF-8.
 
