@@ -55,9 +55,9 @@ export default function ChatMessage({ result, onSelectSource }) {
   const { question, answer, sources, action } = result
   return (
     <article className="chat-message">
-      <p className="question">{question}</p>
+      <div className="question-wrap"><span>You</span><p className="question">{question}</p></div>
       <div className="response">
-        <h3>{responseLabels[action]}</h3>
+        <h3>{responseLabels[action] || "Answer"}</h3>
         {answer && <Answer answer={answer} sources={sources} onSelectSource={onSelectSource} />}
         {sources.length > 0 ? (
           <ul className="source-list" aria-label="Sources">

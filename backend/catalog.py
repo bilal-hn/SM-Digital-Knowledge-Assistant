@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
+from backend.conversations import Conversations, DocumentScope, document_with_path, normalize_relative_path
 from backend.embeddings.vector_store import VectorStore
 from backend.ingestion.pipeline import PARSERS, extract_document
 from backend.ingestion.text_chunker import chunk_documents
@@ -34,24 +35,39 @@ class Catalog:
                 )
                 """
             )
+        self.conversations = Conversations(self._connect)
 
     @contextmanager
     def _connect(self):
         connection = sqlite3.connect(self._database, timeout=30)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
         try:
             with connection:
                 yield connection
         finally:
             connection.close()
 
-    def submit(self, filename: str, payload: bytes) -> dict:
+    def submit(
+        self,
+        filename: str,
+        payload: bytes,
+        *,
+        scope: DocumentScope | None = None,
+        relative_path: str | None = None,
+    ) -> dict:
         name = Path(filename.replace("\\", "/")).name.strip()
         extension = Path(name).suffix.lower()
         if extension not in PARSERS:
             raise ValueError("Upload a PDF, DOCX, or TXT file.")
         if not payload:
             raise ValueError("The file is empty.")
+
+        attachment = None
+        if scope is not None:
+            attachment = normalize_relative_path(name if relative_path is None else relative_path)
+            if Path(attachment).name.strip() != name:
+                raise ValueError("The folder path must end with the uploaded file name.")
 
         digest = sha256(payload).hexdigest()
         with self._connect() as connection:
@@ -72,7 +88,11 @@ class Catalog:
                 f"SELECT {_PUBLIC_FIELDS} FROM documents WHERE digest = ?",
                 (digest,),
             ).fetchone()
-        return dict(document)
+            result = dict(document)
+            if attachment is not None:
+                self.conversations.attach(connection, scope, result["id"], attachment)
+                return document_with_path(result, attachment)
+        return result
 
     def process(self, document_id: str) -> None:
         with self._connect() as connection:

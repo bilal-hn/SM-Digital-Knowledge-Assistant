@@ -97,6 +97,7 @@ def test_runtime_model_configuration_never_returns_the_key_and_resets_to_environ
         client=("127.0.0.1", 50000),
     ) as client:
         default = client.get("/api/config").json()
+        assert default.pop("config_version")
         assert default == {
             "configured": True,
             "base_url": "https://default.example/v1",
@@ -117,7 +118,10 @@ def test_runtime_model_configuration_never_returns_the_key_and_resets_to_environ
         headers = {"Origin": "http://127.0.0.1:5173"}
         saved = client.put("/api/config", json=settings, headers=headers)
         assert saved.status_code == 200
-        assert saved.json() == {
+        saved_config = saved.json()
+        saved_version = saved_config.pop("config_version")
+        assert saved_version
+        assert saved_config == {
             "configured": True,
             "base_url": settings["base_url"],
             "model": "project-chat",
@@ -132,13 +136,16 @@ def test_runtime_model_configuration_never_returns_the_key_and_resets_to_environ
         )
         assert changed_model.status_code == 200
         assert changed_model.json()["model"] == "project-pro"
+        assert changed_model.json()["config_version"] != saved_version
         changed_url = client.put(
             "/api/config",
             json={"base_url": "https://elsewhere.example/v1", "model": "project-pro"},
         )
         assert changed_url.status_code == 400
         assert client.get("/api/config").json() == changed_model.json()
-        assert client.delete("/api/config").json() == default
+        reset = client.delete("/api/config").json()
+        assert reset.pop("config_version") != changed_model.json()["config_version"]
+        assert reset == default
 
 
 def test_configuration_writes_require_loopback_same_origin_and_safe_input(monkeypatch):

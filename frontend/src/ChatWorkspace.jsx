@@ -1,262 +1,454 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, FileText, Search, Settings2, Sparkles } from 'lucide-react'
-import Documents from './Documents'
+import { ArrowUp, FileText, Menu, Plus, Search, Sparkles } from 'lucide-react'
 import ChatMessage, { SourceExcerpt } from './ChatMessage'
-import { extractDocument, getConfig, getDocuments, queryDocuments, uploadDocument } from './api'
+import { GlobalDocumentSearch, UploadControls, WorkspacePanel } from './DocumentTools'
+import Documents from './Documents'
+import ModelPicker from './ModelPicker'
 import ModelSettings from './ModelSettings'
+import WorkspaceSidebar, { WorkspaceDialog } from './WorkspaceSidebar'
+import { createChat, createWorkspace, extractDocument, getChat, getConfig, getDocuments, getOrganization, queryDocuments, uploadDocument } from './api'
 import './workspace.css'
 
-const POLL_DELAY = 1200
-const pendingStatuses = new Set(['queued', 'processing'])
+const EMPTY_ORGANIZATION = { workspaces: [], chats: [] }
+const PENDING_STATUSES = new Set(['queued', 'processing'])
+const DOCUMENT_EXTENSIONS = /\.(pdf|docx|txt)$/i
 
-function useDocuments() {
+function getSelection() {
+  const params = new URLSearchParams(window.location.search)
+  const chatId = params.get('chat')
+  const workspaceId = params.get('workspace')
+  return chatId ? { chatId } : workspaceId ? { workspaceId } : {}
+}
+
+function selectionKey(selection) {
+  return selection.chatId ? `chat:${selection.chatId}` :
+    selection.workspaceId ? `workspace:${selection.workspaceId}` : 'new'
+}
+
+function useDocumentList(chatId, workspaceId, activityToken) {
   const [documents, setDocuments] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(chatId || workspaceId))
   const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [uploadState, setUploadState] = useState(null)
   const [uploadError, setUploadError] = useState('')
-  const [uploading, setUploading] = useState(false)
-  const [loadAttempt, setLoadAttempt] = useState(0)
-  const uploadVersion = useRef(0)
-  const shouldPoll = documents.some(item => pendingStatuses.has(item.status))
+  const refresh = () => setAttempt(n => n + 1)
 
   useEffect(() => {
+    if (!chatId && !workspaceId) return
+    const target = { chatId, workspaceId }
     const controller = new AbortController()
     let timer
 
-    async function refresh() {
-      const version = uploadVersion.current
+    async function load() {
+      let poll = false
       try {
-        const stored = await getDocuments(controller.signal)
+        const next = await getDocuments(target, controller.signal)
         if (controller.signal.aborted) return
-        if (version === uploadVersion.current) setDocuments(stored)
+        setDocuments(next)
         setLoadError('')
-      } catch (error) {
+        poll = next.some(item => PENDING_STATUSES.has(item.status))
+      } catch (err) {
         if (controller.signal.aborted) return
-        setLoadError(error.message)
+        setLoadError(err.message)
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
-      if (shouldPoll) timer = window.setTimeout(refresh, POLL_DELAY)
+      if (poll) timer = window.setTimeout(load, 1100)
     }
 
-    if (shouldPoll) timer = window.setTimeout(refresh, POLL_DELAY)
-    else refresh()
-
+    load()
     return () => {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [shouldPoll, loadAttempt])
+  }, [chatId, workspaceId, attempt, activityToken])
 
-  async function upload(file) {
-    setUploading(true)
+  async function upload(files, target) {
+    const supported = files.filter(file => DOCUMENT_EXTENSIONS.test(file.name))
+    const skipped = files.length - supported.length
+    const notices = []
+    if (skipped) notices.push(`${skipped} unsupported file${skipped === 1 ? '' : 's'} skipped. Upload PDF, DOCX, or TXT files.`)
     setUploadError('')
-    try {
-      const item = await uploadDocument(file)
-      uploadVersion.current += 1
-      setDocuments(previous => [item, ...previous.filter(document => document.id !== item.id)])
-    } catch (error) {
-      setUploadError(error.message)
-    } finally {
-      setUploading(false)
+    for (const [index, file] of supported.entries()) {
+      setUploadState({ current: index + 1, total: supported.length })
+      try {
+        const item = await uploadDocument(file, target)
+        const path = item.relative_path || file.webkitRelativePath || item.name
+        setDocuments(previous => [
+          { ...item, relative_path: path },
+          ...previous.filter(document => document.id !== item.id || (document.relative_path || document.name) !== path),
+        ])
+      } catch (err) {
+        notices.push(`${file.name}: ${err.message}`)
+      }
     }
+    setUploadState(null)
+    const notice = notices.length > 4 ? `${notices.slice(0, 4).join(' ')} ${notices.length - 4} more.` : notices.join(' ')
+    setUploadError(notice)
+    if (supported.length) refresh()
+    return notice
   }
 
-  const retry = loadError ? () => setLoadAttempt(previous => previous + 1) : null
-  return { documents, loading, error: uploadError || loadError, uploading, upload, retry }
+  return { documents, loading, loadError, refresh, uploadState, uploadError, upload }
 }
 
-export default function ChatWorkspace() {
-  const { documents, loading, error, uploading, upload, retry } = useDocuments()
-  const [config, setConfig] = useState(null)
-  const [configError, setConfigError] = useState('')
-  const [configAttempt, setConfigAttempt] = useState(0)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [documentsOpen, setDocumentsOpen] = useState(false)
+function ChatView({ chatId, workspace, config, configError, onConfig, onRetryConfig, onSettings, onOpenChat, onActivity, onUploadNotice, initialUploadNotice, activityToken }) {
+  const [createdChatId, setCreatedChatId] = useState('')
+  const activeChatId = chatId ?? createdChatId
+  const state = useDocumentList(activeChatId, workspace?.id, activityToken)
+  const { documents, uploadState, uploadError, upload } = state
+  const [chat, setChat] = useState(null)
+  const [results, setResults] = useState([])
   const [scope, setScope] = useState('')
   const [prompt, setPrompt] = useState('')
   const [pending, setPending] = useState('')
-  const [queryError, setQueryError] = useState('')
-  const [results, setResults] = useState([])
-  const [selectedSource, setSelectedSource] = useState(null)
+  const [error, setError] = useState('')
+  const [historyError, setHistoryError] = useState('')
+  const [historyAttempt, setHistoryAttempt] = useState(0)
+  const [documentsOpen, setDocumentsOpen] = useState(false)
+  const [source, setSource] = useState(null)
+  const [creating, setCreating] = useState(false)
   const latestResult = useRef(null)
   const composer = useRef(null)
-  const ready = documents.filter(item => item.status === 'ready')
-  const selectedDocument = ready.find(item => item.id === scope)
+  const creatingOrUploading = useRef(false)
+  const pendingChat = useRef(null)
   const configured = config?.configured === true
+  const ready = documents.filter(item => item.status === 'ready').filter((item, index, list) => list.findIndex(candidate => candidate.id === item.id) === index)
+  const selected = ready.find(item => item.id === scope)
 
   useEffect(() => {
+    if (!chatId) return
     const controller = new AbortController()
-    getConfig(controller.signal).then(
-      next => {
-        if (controller.signal.aborted) return
-        setConfig(next)
-        setConfigError('')
-      },
-      err => {
-        if (controller.signal.aborted) return
-        setConfig(null)
-        setConfigError(err.message)
-      },
-    )
+    getChat(chatId, controller.signal).then(next => {
+      if (controller.signal.aborted) return
+      setChat(next)
+      setResults(next.messages)
+      setHistoryError('')
+    }, err => {
+      if (!controller.signal.aborted) setHistoryError(err.message)
+    })
     return () => controller.abort()
-  }, [configAttempt])
+  }, [chatId, historyAttempt])
 
   useEffect(() => {
     latestResult.current?.scrollIntoView({ block: 'end', container: 'nearest' })
   }, [results.length])
 
-  function checkConfig() {
-    setConfigAttempt(previous => previous + 1)
+  function focusDocument(id) {
+    setScope(id)
+    setDocumentsOpen(false)
+    requestAnimationFrame(() => composer.current?.focus())
   }
 
-  function applyConfig(next) {
-    setConfig(next)
-    setConfigError('')
-    checkConfig()
+  async function addFiles(files) {
+    if (creatingOrUploading.current) return
+    creatingOrUploading.current = true
+    setCreating(true)
+    setError('')
+    try {
+      if (files.some(file => DOCUMENT_EXTENSIONS.test(file.name)) && !chatId && !workspace) {
+        if (!pendingChat.current) {
+          pendingChat.current = await createChat()
+          setCreatedChatId(pendingChat.current.id)
+          onOpenChat(pendingChat.current)
+        }
+      }
+      const targetChatId = activeChatId || pendingChat.current?.id
+      const notice = await upload(files, workspace ? { workspaceId: workspace.id } : { chatId: targetChatId })
+      if (pendingChat.current) onUploadNotice(pendingChat.current.id, notice)
+      if (targetChatId) onActivity()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      creatingOrUploading.current = false
+      setCreating(false)
+    }
   }
 
   async function runQuery(action, question, documentId) {
-    if (pending) return
+    if (creatingOrUploading.current || pending || (chatId && !chat)) return
+    creatingOrUploading.current = true
     setPending(action)
-    setQueryError('')
+    setError('')
+    let newChat
+    let succeeded = false
     try {
+      if (!chatId && !pendingChat.current) {
+        pendingChat.current = await createChat(workspace?.id)
+        newChat = pendingChat.current
+        setCreatedChatId(newChat.id)
+      }
+      const activeId = activeChatId || pendingChat.current.id
       const response = action === 'extract'
-        ? await extractDocument(documentId)
-        : await queryDocuments(action, question, documentId)
+        ? await extractDocument(documentId, activeId, config?.config_version)
+        : await queryDocuments(action, question, documentId, activeId, config?.config_version)
       setResults(previous => [...previous, { ...response, action, question }])
       if (action !== 'extract') setPrompt(current => current === prompt ? '' : current)
+      succeeded = true
+      if (newChat || (!chatId && pendingChat.current)) newChat = pendingChat.current
+      pendingChat.current = null
+      onActivity()
     } catch (err) {
-      setQueryError(err.message)
-      if (action !== 'search' && (!err.status || err.status >= 500)) checkConfig()
+      setError(err.message)
+      if (action !== 'search' && [409, 503].includes(err.status)) onRetryConfig()
     } finally {
       setPending('')
+      creatingOrUploading.current = false
+      if (newChat && succeeded) onOpenChat(newChat)
     }
   }
 
   function submit(event) {
     event.preventDefault()
-    const action = event.nativeEvent.submitter?.value ?? (configured ? 'chat' : 'search')
     const question = prompt.trim()
-    if (!question || (action === 'chat' && !configured)) return
-    runQuery(action, question, selectedDocument?.id)
-  }
-
-  function useDocument(documentId) {
-    setScope(documentId)
-    setDocumentsOpen(false)
-    requestAnimationFrame(() => composer.current?.focus())
+    const action = event.nativeEvent.submitter?.value ?? (configured ? 'chat' : 'search')
+    if (question && (action === 'search' || configured)) runQuery(action, question, selected?.id)
   }
 
   function extract() {
-    if (!configured || !selectedDocument) return
-    runQuery('extract', `Extract technical details from ${selectedDocument.name}`, selectedDocument.id)
+    if (selected && configured) runQuery('extract', `Extract technical details from ${selected.name}`, selected.id)
+  }
+
+  async function beginWorkspaceChat() {
+    if (creatingOrUploading.current) return
+    creatingOrUploading.current = true
+    setCreating(true)
+    setError('')
+    try {
+      onOpenChat(await createChat(workspace.id))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      creatingOrUploading.current = false
+      setCreating(false)
+    }
+  }
+
+  const documentList = <Documents documents={documents} loading={state.loading} error={state.loadError} onRetry={state.refresh} selectedId={scope} onScope={workspace ? undefined : focusDocument} target={workspace ? { workspaceId: workspace.id } : activeChatId ? { chatId: activeChatId } : undefined} />
+  const uploadNotice = uploadState && `Uploading ${uploadState.current} of ${uploadState.total}…`
+  const busyComposer = Boolean(pending || creating || (chatId && !chat))
+
+  if (workspace) {
+    return (
+      <section className="workspace-overview" aria-labelledby="workspace-title">
+        <div className="workspace-overview-inner">
+          <h1 id="workspace-title">{workspace.name}</h1>
+          <p>Files added here are available in every chat in this workspace.</p>
+          <button className="button button-primary" type="button" onClick={beginWorkspaceChat} disabled={creating}><Plus size={17} aria-hidden="true" /> New workspace chat</button>
+          <section className="workspace-files">
+            <header><h2>Shared documents</h2><UploadControls onFiles={addFiles} disabled={creating} /></header>
+            <p className="formats">PDF, DOCX, or TXT</p>
+            {uploadNotice && <p role="status">{uploadNotice}</p>}
+            {(error || uploadError) && <p role="alert" className="notice notice-error">{error || uploadError}</p>}
+            {documentList}
+          </section>
+        </div>
+      </section>
+    )
   }
 
   return (
-    <div className="sm-workspace">
-      <header className="workspace-header">
-        <a href="/home" className="workspace-brand">
-          <img src="/sm-digital-logo.png" alt="SM Digital home" width="504" height="149" />
-        </a>
-        <div className="workspace-header-actions">
-          <button className="button button-secondary workspace-documents-toggle" type="button" aria-expanded={documentsOpen} aria-controls="documents" onClick={() => setDocumentsOpen(previous => !previous)}>
-            <FileText size={17} aria-hidden="true" /> Documents
-          </button>
-          <button className="button button-secondary" type="button" onClick={() => setSettingsOpen(true)}>
-            <Settings2 size={17} aria-hidden="true" /> <span>Model settings</span>
-          </button>
-        </div>
-      </header>
-
-      <main className="workspace-layout">
-        <div className={`workspace-sidebar${documentsOpen ? ' is-open' : ''}`}>
-          <Documents documents={documents} loading={loading} error={error} uploading={uploading} onUpload={upload} onRetry={retry} selectedId={selectedDocument?.id} onScope={useDocument} />
-        </div>
-        <section className="workspace-chat" aria-labelledby="workspace-title">
-          <header className="workspace-chat-header">
-            <h1 id="workspace-title">Ask your documents</h1>
-            <span className="workspace-model" title={config?.model}>{configured ? config.model || 'Model connected' : 'Search available'}</span>
-          </header>
-          <div className="workspace-scroll">
-            {!results.length && (
-              <div className="workspace-empty">
-                <span className="workspace-empty-icon"><FileText size={25} aria-hidden="true" /></span>
-                <h2>Find the answer in your files</h2>
-                <p>Search previous uploads, ask a question, or extract requirements and other technical details from a selected document.</p>
-              </div>
-            )}
-            {!!results.length && (
-              <section className="thread" aria-label="Search and chat history" aria-live="polite">
-                {results.map((result, index) => (
-                  <div ref={index === results.length - 1 ? latestResult : null} key={index}>
-                    <ChatMessage result={result} onSelectSource={setSelectedSource} />
-                  </div>
-                ))}
-              </section>
-            )}
+    <section className="workspace-chat" aria-labelledby="workspace-title">
+      <div className="workspace-scroll">
+        {historyError ? (
+          <div className="workspace-empty">
+            <p role="alert">{historyError}</p>
+            <button className="button button-secondary" type="button" onClick={() => setHistoryAttempt(n => n + 1)}>Retry chat</button>
           </div>
-
-          <div className="workspace-compose-area">
-            {(config?.configured === false || configError) && (
-              <div className={`notice${configError ? ' notice-error' : ''}`}>
-                {configError ? <p role="alert">{configError}</p> : (
-                  <p>Document search is available. Configure a model to ask questions or extract technical details.</p>
-                )}
-                <button className="button button-secondary" type="button" onClick={configError ? checkConfig : () => setSettingsOpen(true)}>
-                  {configError ? 'Check answer setup' : 'Configure model'}
-                </button>
+        ) : !results.length ? (
+          <div className="workspace-empty">
+            <h1 id="workspace-title">Ask your documents</h1>
+            <p>Attach project files, find a passage, or ask a question with sources.</p>
+          </div>
+        ) : (
+          <section className="thread" aria-label="Conversation" aria-live="polite">
+            <h1 id="workspace-title" className="visually-hidden">{chat?.title || 'Conversation'}</h1>
+            {results.map((result, index) => (
+              <div ref={index === results.length - 1 ? latestResult : null} key={result.id ?? index}>
+                <ChatMessage result={result} onSelectSource={setSource} />
               </div>
-            )}
-            {queryError && <p className="notice notice-error" role="alert">{queryError}</p>}
-            <div className="query-progress" role="status">
-              {pending === 'search' && 'Searching documents…'}
-              {pending === 'chat' && 'Looking up passages for your answer…'}
-              {pending === 'extract' && 'Extracting technical details…'}
-            </div>
-            <form className="composer sm-surface" onSubmit={submit}>
-              <textarea
-                className="prompt"
-                ref={composer}
-                aria-label="Ask or search your documents"
-                placeholder="Ask a question or enter a search term…"
-                rows="2"
-                maxLength="2000"
-                value={prompt}
-                onChange={event => setPrompt(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-                  event.preventDefault()
-                  event.currentTarget.form.requestSubmit()
-                }}
-              />
-              <div className="composer-tools">
+            ))}
+          </section>
+        )}
+      </div>
+      <div className="workspace-compose-area">
+        {configError && (
+          <div className="notice notice-error">
+            <p role="alert">{configError}</p>
+            <button className="button button-secondary" type="button" onClick={onRetryConfig}>Check answer setup</button>
+          </div>
+        )}
+        {(error || uploadError || initialUploadNotice) && <p className="notice notice-error" role="alert">{error || uploadError || initialUploadNotice}</p>}
+        <div className="query-progress" role="status">
+          {uploadNotice || { search: 'Searching documents…', chat: 'Looking up passages for your answer…', extract: 'Extracting technical details…' }[pending]}
+        </div>
+        <form className="composer sm-surface" onSubmit={submit}>
+          <textarea className="prompt" ref={composer} aria-label="Ask or search your documents" placeholder="Ask a question or find a passage…" rows="2" maxLength="2000" value={prompt} onChange={event => setPrompt(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              event.currentTarget.form.requestSubmit()
+            }}
+          />
+          <div className="composer-tools">
+            <div className="composer-group">
+              <UploadControls onFiles={addFiles} disabled={creating} />
+              {!!documents.length || state.loading || state.loadError ? <button className="composer-icon" type="button" aria-label="Chat documents" title="Chat documents" onClick={() => setDocumentsOpen(true)}><FileText size={18} aria-hidden="true" /></button> : null}
+              {!!ready.length && (
                 <label className="scope">
-                  <span>Search in</span>
-                  <select aria-label="Search in" value={selectedDocument?.id ?? ''} onChange={event => setScope(event.target.value)}>
-                    <option value="">All ready documents</option>
-                    {ready.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  <span className="visually-hidden">Search in</span>
+                  <select value={selected?.id ?? ''} onChange={event => setScope(event.target.value)}>
+                    <option value="">All chat documents</option>
+                    {ready.map(item => <option key={item.id} value={item.id}>{item.relative_path || item.name}</option>)}
                   </select>
                 </label>
-                <div className="actions">
-                  <button className="button button-secondary" type="button" onClick={extract} disabled={!selectedDocument || !configured || !!pending} title="Choose one ready document and configure a model to extract technical details">
-                    <Sparkles size={16} aria-hidden="true" /> Extract technical details
-                  </button>
-                  <button className="button button-secondary" type="submit" value="search" disabled={!prompt.trim() || !!pending}>
-                    <Search size={17} aria-hidden="true" /> Search
-                  </button>
-                  <button className="button button-primary" type="submit" value="chat" disabled={!configured || !prompt.trim() || !!pending}>
-                    <ArrowUp size={17} aria-hidden="true" /> Ask
-                  </button>
-                </div>
-              </div>
-            </form>
+              )}
+            </div>
+            <div className="composer-group composer-actions">
+              <ModelPicker config={config} onApply={onConfig} onOpenSettings={onSettings} />
+              <button className="composer-icon" type="button" onClick={extract} disabled={!selected || !configured || busyComposer} title="Extract technical details from the selected document" aria-label="Extract technical details"><Sparkles size={18} aria-hidden="true" /></button>
+              <button className="composer-icon" type="submit" value="search" disabled={!prompt.trim() || busyComposer} title="Search in this chat" aria-label="Search"><Search size={18} aria-hidden="true" /></button>
+              <button className="composer-send" type="submit" value="chat" disabled={!configured || !prompt.trim() || busyComposer} title="Ask" aria-label="Ask"><ArrowUp size={19} aria-hidden="true" /></button>
+            </div>
           </div>
-        </section>
-      </main>
+        </form>
+      </div>
+      {documentsOpen && <WorkspacePanel title="Chat documents" onClose={() => setDocumentsOpen(false)}>{documentList}</WorkspacePanel>}
+      {source && <SourceExcerpt source={source} onClose={() => setSource(null)} />}
+    </section>
+  )
+}
 
-      {settingsOpen && <ModelSettings config={config} onApply={applyConfig} onClose={() => setSettingsOpen(false)} />}
-      {selectedSource && <SourceExcerpt source={selectedSource} onClose={() => setSelectedSource(null)} />}
+export default function ChatWorkspace() {
+  const [selection, setSelection] = useState(getSelection)
+  const [organization, setOrganization] = useState(EMPTY_ORGANIZATION)
+  const [organizationLoaded, setOrganizationLoaded] = useState(false)
+  const [uploadNotices, setUploadNotices] = useState({})
+  const [organizationError, setOrganizationError] = useState('')
+  const [organizationAttempt, setOrganizationAttempt] = useState(0)
+  const [config, setConfig] = useState(null)
+  const [configError, setConfigError] = useState('')
+  const [configAttempt, setConfigAttempt] = useState(0)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [dialog, setDialog] = useState('')
+  const newChatPending = useRef(false)
+  const sidebarTrigger = useRef(null)
+  const workspace = organization.workspaces.find(item => item.id === selection.workspaceId)
+  const chat = organization.chats.find(item => item.id === selection.chatId)
+  const parent = organization.workspaces.find(item => item.id === chat?.workspace_id)
+  const refresh = () => setOrganizationAttempt(n => n + 1)
+
+  useEffect(() => {
+    function restoreSelection() {
+      setSelection(getSelection())
+    }
+    window.addEventListener('popstate', restoreSelection)
+    return () => window.removeEventListener('popstate', restoreSelection)
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getOrganization(controller.signal).then(next => {
+      if (controller.signal.aborted) return
+      setOrganization(next)
+      setOrganizationLoaded(true)
+      setOrganizationError('')
+    }, err => {
+      if (!controller.signal.aborted) setOrganizationError(err.message)
+    })
+    return () => controller.abort()
+  }, [organizationAttempt])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getConfig(controller.signal).then(next => {
+      if (controller.signal.aborted) return
+      setConfig(next)
+      setConfigError('')
+    }, err => {
+      if (controller.signal.aborted) return
+      setConfig(null)
+      setConfigError(err.message)
+    })
+    return () => controller.abort()
+  }, [configAttempt])
+
+  function select(next) {
+    const params = new URLSearchParams()
+    if (next.chatId) params.set('chat', next.chatId)
+    if (next.workspaceId) params.set('workspace', next.workspaceId)
+    if (selectionKey(next) !== selectionKey(getSelection())) {
+      window.history.pushState(null, '', params.size ? `/chat?${params}` : '/chat')
+    }
+    setSelection(next)
+    setSidebarOpen(false)
+  }
+
+  function openChat(next) {
+    refresh()
+    if (selectionKey(selection) === selectionKey(getSelection())) select({ chatId: next.id })
+  }
+
+  async function addChat(workspaceId) {
+    if (newChatPending.current) return
+    newChatPending.current = true
+    try {
+      openChat(await createChat(workspaceId))
+    } catch (err) {
+      setOrganizationError(err.message)
+    } finally {
+      newChatPending.current = false
+    }
+  }
+
+  async function addWorkspace(name) {
+    const item = await createWorkspace(name)
+    setOrganization(previous => ({ ...previous, workspaces: [...previous.workspaces, item] }))
+    select({ workspaceId: item.id })
+    refresh()
+  }
+
+  function closeSidebar() {
+    setSidebarOpen(false)
+    sidebarTrigger.current?.focus()
+  }
+
+  function applyConfig(next) {
+    setConfig(next)
+    setConfigError('')
+    setConfigAttempt(n => n + 1)
+  }
+
+  function keepUploadNotice(chatId, notice) {
+    setUploadNotices(previous => ({ ...previous, [chatId]: notice }))
+  }
+
+  const title = workspace?.name ?? chat?.title ?? 'New chat'
+
+  return (
+    <div className="sm-workspace">
+      <WorkspaceSidebar open={sidebarOpen} organization={organization} selection={selection} onSelect={select} onNewChat={addChat} onNewWorkspace={() => setDialog('workspace')} onSearch={() => setDialog('search')} onSettings={() => setDialog('settings')} onClose={closeSidebar} error={organizationError} onRetry={refresh} />
+      <main className="workspace-main">
+        <header className="workspace-topbar">
+          <button ref={sidebarTrigger} type="button" className="sidebar-icon sidebar-open" aria-label="Open sidebar" aria-expanded={sidebarOpen} aria-controls="chat-navigation" onClick={() => setSidebarOpen(!sidebarOpen)}><Menu size={20} aria-hidden="true" /></button>
+          <div className="workspace-crumb">
+            {parent && <button type="button" onClick={() => select({ workspaceId: parent.id })}>{parent.name}</button>}
+            <span title={title}>{title}</span>
+          </div>
+        </header>
+        {selection.workspaceId && !workspace ? (
+          <div className="workspace-empty" role="status">
+            <p>{organizationError || (organizationLoaded ? 'This workspace could not be found.' : 'Loading workspace…')}</p>
+            {organizationLoaded && !organizationError && <button className="button button-secondary" type="button" onClick={() => select({})}>Start a new chat</button>}
+          </div>
+        ) : (
+          <ChatView key={selectionKey(selection)} chatId={selection.chatId} workspace={workspace} config={config} configError={configError} onConfig={applyConfig} onRetryConfig={() => setConfigAttempt(n => n + 1)} onSettings={() => setDialog('settings')} onOpenChat={openChat} onActivity={refresh} onUploadNotice={keepUploadNotice} initialUploadNotice={uploadNotices[selection.chatId] || ''} activityToken={organizationAttempt} />
+        )}
+      </main>
+      {dialog === 'workspace' && <WorkspaceDialog onCreate={addWorkspace} onClose={() => setDialog('')} />}
+      {dialog === 'search' && <GlobalDocumentSearch onClose={() => setDialog('')} />}
+      {dialog === 'settings' && <ModelSettings config={config} onApply={applyConfig} onClose={() => setDialog('')} />}
     </div>
   )
 }

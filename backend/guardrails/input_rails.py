@@ -165,6 +165,7 @@ def _is_injection(raw: str) -> bool:
 # Sensitive credentials that should never be sent raw in user queries
 CREDENTIAL_PATTERNS = [
     (r"AIza[0-9A-Za-z-_]{30,45}", "Google API Key"),
+    (r"\bAQ\.[A-Za-z0-9_-]{20,}(?:\.[A-Za-z0-9_-]+)*", "Google API Key"),
     (r"gsk_[a-zA-Z0-9]{30,}", "Groq API Key"),
     (r"sk-ant-[a-zA-Z0-9_-]{30,}", "Anthropic API Key"),
     (r"sk-(?:(?:proj|svcacct)-)?[a-zA-Z0-9_-]{30,}", "OpenAI API Key"),

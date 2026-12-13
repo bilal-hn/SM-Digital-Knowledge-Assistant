@@ -1,12 +1,18 @@
 """Configure the local chat server without persisting user-supplied credentials."""
 
+from dataclasses import dataclass, field
 from typing import Annotated
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, StringConstraints
+from starlette.concurrency import run_in_threadpool
 
-from backend.rag.provider import ProviderError, ProviderSettings, is_loopback_host, validate_base_url
+from backend.rag.provider import (
+    ProviderDirectory, ProviderError, ProviderSettings, discover_models, is_loopback_host,
+    provider_for_key, validate_base_url,
+)
 from backend.rag.service import AnswerService
 
 router = APIRouter()
@@ -21,6 +27,42 @@ class ConfigurationInput(BaseModel):
     base_url: Endpoint
     model: ModelName
     api_key: ApiKey = ""
+
+
+class KeyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: ApiKey
+
+
+class ModelInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: ModelName
+    model: ModelName
+
+
+@dataclass(frozen=True)
+class ConnectedProvider:
+    directory: ProviderDirectory
+    models: list[tuple[str, str]]
+    key: str = field(repr=False)
+
+
+def _connections(state) -> dict[str, ConnectedProvider]:
+    return getattr(state, "connected_providers", {})
+
+
+def _set_runtime(state, settings: ProviderSettings | None, provider_id: str | None = None) -> None:
+    state.runtime_settings = settings
+    state.active_provider = provider_id
+    state.answers = AnswerService(state.catalog.search, settings.provider()) if settings else state.initial_answers
+    state.answer_binding = (uuid4().hex, state.answers)
+
+
+def _activate(state, connection: ConnectedProvider, model: str) -> None:
+    settings = ProviderSettings(connection.directory.base_url, model, connection.key)
+    _set_runtime(state, settings, connection.directory.id)
 
 
 def _allow_local_write(request: Request) -> None:
@@ -50,10 +92,13 @@ def _public_endpoint(settings: ProviderSettings) -> str:
 
 
 @router.get("/api/config")
-def read_config(request: Request) -> dict:
-    state = request.app.state
+async def read_config(request: Request) -> dict:
+    return _config_state(request.app.state)
+
+
+def _config_state(state) -> dict:
     settings = state.runtime_settings or state.environment_settings
-    return {
+    result = {
         "configured": state.answers.configured,
         "base_url": _public_endpoint(settings),
         "model": settings.model,
@@ -62,6 +107,80 @@ def read_config(request: Request) -> dict:
             "environment" if any((settings.base_url, settings.model, settings.api_key)) else "none"
         ),
     }
+    if state.answers.configured:
+        result["config_version"] = state.answer_binding[0]
+    connected = _connections(state)
+    if connected:
+        result["providers"] = [
+            {
+                "id": item.directory.id,
+                "name": item.directory.name,
+                "models": [{"id": model, "label": label} for model, label in item.models],
+            }
+            for item in connected.values()
+        ]
+        result["active_provider"] = getattr(state, "active_provider", None)
+    return result
+
+
+@router.post("/api/keys")
+async def add_provider_key(request: Request) -> dict:
+    _allow_local_write(request)
+    try:
+        key = KeyInput.model_validate(await request.json()).api_key
+    except ValueError:
+        raise HTTPException(422, "Provide a valid API key.") from None
+
+    directory = provider_for_key(key)
+    if directory is None:
+        raise HTTPException(400, "Use an OpenAI, Groq, Gemini, or OpenRouter API key.")
+
+    try:
+        models = await run_in_threadpool(discover_models, directory, key)
+    except ProviderError:
+        raise HTTPException(502, f"Could not verify the {directory.name} key. Check the key and try again.") from None
+    if not models:
+        raise HTTPException(400, f"{directory.name} did not list any compatible chat models.")
+
+    state = request.app.state
+    connection = ConnectedProvider(directory, models, key)
+    state.connected_providers = {**_connections(state), directory.id: connection}
+    if not state.answers.configured or getattr(state, "active_provider", None) == directory.id:
+        current_model = state.runtime_settings.model if state.runtime_settings else None
+        active_model = current_model if any(model == current_model for model, _ in models) else models[0][0]
+        _activate(state, connection, active_model)
+    return _config_state(request.app.state)
+
+
+@router.delete("/api/keys/{provider_id}")
+async def remove_provider_key(provider_id: str, request: Request) -> dict:
+    _allow_local_write(request)
+    state = request.app.state
+    connections = _connections(state).copy()
+    removed = connections.pop(provider_id, None)
+    if removed is None:
+        raise HTTPException(404, "That provider key is not connected.")
+    state.connected_providers = connections
+    settings = state.runtime_settings
+    if getattr(state, "active_provider", None) == provider_id or (settings and settings.api_key == removed.key):
+        _set_runtime(state, None)
+    return _config_state(request.app.state)
+
+
+@router.put("/api/model")
+async def select_model(request: Request) -> dict:
+    _allow_local_write(request)
+    try:
+        submitted = ModelInput.model_validate(await request.json())
+    except ValueError:
+        raise HTTPException(422, "Choose a connected provider and model.") from None
+
+    state = request.app.state
+    connection = _connections(state).get(submitted.provider)
+    if not connection or not any(model == submitted.model for model, _ in connection.models):
+        raise HTTPException(400, "Choose a model from a connected provider.")
+    _activate(state, connection, submitted.model)
+    return _config_state(request.app.state)
 
 
 @router.put("/api/config")
@@ -84,15 +203,13 @@ async def save_config(request: Request) -> dict:
         raise HTTPException(400, "Enter an API key when setting or changing the endpoint URL.")
 
     settings = ProviderSettings(url, submitted.model, key)
-    state.runtime_settings = settings
-    state.answers = AnswerService(state.catalog.search, settings.provider())
-    return read_config(request)
+    _set_runtime(state, settings)
+    return _config_state(request.app.state)
 
 
 @router.delete("/api/config")
 async def reset_config(request: Request) -> dict:
     _allow_local_write(request)
     state = request.app.state
-    state.runtime_settings = None
-    state.answers = state.initial_answers
-    return read_config(request)
+    _set_runtime(state, None)
+    return _config_state(request.app.state)

@@ -3,206 +3,248 @@ const { test } = require('node:test')
 const { chromium } = require('playwright')
 
 const origin = process.env.APP_URL || 'http://127.0.0.1:5173'
+const document = { id: 'known', name: 'operations.txt', status: 'ready', error: null, relative_path: 'operations.txt' }
 const source = {
   document_id: 'known',
-  document_name: 'Research notes.txt',
-  location: 'Paragraph 2',
-  excerpt: 'Follow-up interviews took place after six weeks.',
-  chunk_id: 'known-2',
+  document_name: 'operations.txt',
+  location: 'Lines 2–3',
+  excerpt: 'The on-call engineer must acknowledge the alert within 15 minutes.',
+  chunk_id: 'known::1',
   score: 0.91,
   citation: 1,
 }
+const unconfigured = { configured: false, has_key: false, providers: [], active_provider: null, source: 'none' }
+const configured = {
+  configured: true, has_key: true, source: 'runtime', model: 'test-model', config_version: 'version-1', active_provider: 'groq',
+  providers: [{ id: 'groq', name: 'Groq', models: [{ id: 'test-model', label: 'Test model' }, { id: 'alternate-model', label: 'Alternate model' }] }],
+}
 
-async function withPage(run) {
+async function withPage(run, options) {
   const browser = await chromium.launch()
   try {
-    await run(await browser.newPage())
+    const page = await browser.newPage(options)
+    page.setDefaultTimeout(7000)
+    await run(page)
   } finally {
     await browser.close()
   }
 }
 
-test('searches stored files, asks a scoped question and opens its cited passage', () => withPage(async (page) => {
-  await page.route('**/api/config', route => route.fulfill({ json: { configured: true } }))
-  await page.route('**/api/documents', route => route.fulfill({
-    json: [{ id: 'known', name: 'Research notes.txt', status: 'ready', error: null }],
-  }))
-  await page.route('**/api/search', route => {
-    assert.deepEqual(route.request().postDataJSON(), { question: 'interviews' })
-    return route.fulfill({ json: { sources: [source] } })
-  })
-  await page.route('**/api/chat', route => {
-    assert.deepEqual(route.request().postDataJSON(), {
-      question: 'When did the interviews take place?',
-      document_ids: ['known'],
-    })
-    return route.fulfill({
-      json: { answer: 'The interviews took place after six weeks [1].', sources: [source] },
-    })
-  })
-
-  await page.goto(origin + '/chat')
-  const question = page.getByRole('textbox', { name: 'Ask or search your documents' })
-  await question.fill('interviews', { timeout: 4000 })
-  await page.getByRole('button', { name: 'Search', exact: true }).click()
-  await page.getByRole('heading', { name: 'Search results' }).waitFor()
-  await page.getByRole('article').getByRole('button', { name: /Research notes.txt/ }).click()
-  const excerpt = page.getByRole('dialog')
-  await excerpt.getByText(source.excerpt).waitFor()
-  await excerpt.getByRole('button', { name: 'Close source' }).click()
-
-  await page.getByRole('combobox', { name: 'Search in' }).selectOption('known')
-  await question.fill('When did the interviews take place?')
-  await page.getByRole('button', { name: 'Ask', exact: true }).click()
-  await page.getByText('The interviews took place after six weeks', { exact: false }).waitFor()
-  await page.getByRole('button', { name: /Citation 1/ }).click()
-  await excerpt.getByText(source.location).waitFor()
-  await page.keyboard.press('Escape')
-  await excerpt.waitFor({ state: 'hidden' })
-}))
-
-test('uploads a file and polls until it is available in the document scope', () => withPage(async (page) => {
-  let uploaded = false
-  const document = { id: 'new', name: 'Draft.txt', status: 'processing', error: null }
-  await page.route('**/api/config', route => route.fulfill({ json: { configured: true } }))
-  await page.route('**/api/documents', async route => {
-    if (route.request().method() === 'GET') {
-      const stored = uploaded ? [{ ...document, status: 'ready' }] : []
-      await route.fulfill({ json: stored })
-      return
+function fixture(page, options = {}) {
+  const chats = options.chats ?? [{ id: 'chat-1', title: 'Incident response', workspace_id: null }]
+  const workspaces = options.workspaces ?? []
+  const documents = options.documents ?? [document]
+  const messages = options.messages ?? []
+  let config = options.config ?? configured
+  let queryCalls = 0
+  return page.route('**/api/**', async route => {
+    const url = new URL(route.request().url())
+    const method = route.request().method()
+    let body
+    if (url.pathname === '/api/organization') {
+      body = { chats, workspaces }
+    } else if (url.pathname === '/api/workspaces') {
+      const workspace = { id: 'workspace-1', ...route.request().postDataJSON() }
+      workspaces.push(workspace)
+      body = workspace
+    } else if (url.pathname === '/api/chats') {
+      const chat = { id: 'new-chat', title: 'New chat', workspace_id: route.request().postDataJSON()?.workspace_id ?? null }
+      chats.push(chat)
+      body = chat
+    } else if (url.pathname.startsWith('/api/chats/')) {
+      const chat = chats.find(item => item.id === url.pathname.split('/').at(-1))
+      body = { ...chat, messages: chat.id === 'chat-1' ? messages : [] }
+    } else if (url.pathname === '/api/config') {
+      body = config
+    } else if (url.pathname === '/api/keys') {
+      assert.deepEqual(route.request().postDataJSON(), { api_key: 'gsk_local_test' })
+      config = configured
+      body = config
+    } else if (url.pathname === '/api/model') {
+      const selected = route.request().postDataJSON()
+      assert.deepEqual(selected, { provider: 'groq', model: 'alternate-model' })
+      config = { ...config, model: selected.model }
+      body = config
+    } else if (url.pathname.includes('/passages')) {
+      body = { sources: [source], next_offset: null }
+    } else if (url.pathname === '/api/documents') {
+      if (method === 'POST') {
+        options.onUpload?.(url, route.request().postData())
+        body = { ...document, id: String(documents.length + 1), name: 'incoming.txt', relative_path: 'Specs/incoming.txt' }
+        documents.push(body)
+      } else {
+        body = documents
+      }
+    } else if (url.pathname === '/api/search') {
+      options.onQuery?.(url.pathname, route.request().postDataJSON())
+      body = { sources: [source] }
+    } else if (['/api/chat', '/api/extract'].includes(url.pathname)) {
+      options.onQuery?.(url.pathname, route.request().postDataJSON())
+      queryCalls += 1
+      if (options.conflictOnFirstQuery && queryCalls === 1) {
+        config = { ...config, config_version: 'version-2' }
+        await route.fulfill({ status: 409, json: { detail: 'The model selection changed.' } })
+        return
+      }
+      body = { answer: 'Acknowledge the alert within 15 minutes [1].', sources: [source] }
     }
-    assert.match(route.request().headers()['content-type'], /^multipart\/form-data; boundary=/)
-    assert.match(route.request().postData(), /name="file"; filename="Draft.txt"/)
-    uploaded = true
-    await route.fulfill({ status: 202, json: document })
+    await route.fulfill(body === undefined ? { status: 404, json: {} } : { json: body })
   })
+}
 
-  await page.goto(origin + '/chat')
-  await page.getByRole('button', { name: 'Upload document' }).waitFor({ timeout: 4000 })
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'Draft.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Text to index.'),
-  })
-  await page.getByText('Indexing', { exact: true }).waitFor()
-  await page.getByText('Ready', { exact: true }).waitFor({ timeout: 5000 })
-  await page.getByRole('combobox', { name: 'Search in' }).selectOption('new')
-}))
-
-test('shows server setup guidance when chat is unconfigured', () => withPage(async (page) => {
-  await page.route('**/api/config', route => route.fulfill({ json: { configured: false } }))
-  await page.route('**/api/documents', route => route.fulfill({ json: [] }))
-  await page.goto(origin + '/chat')
-  await page.getByRole('button', { name: 'Model settings' }).waitFor({ timeout: 4000 })
-  const question = page.getByRole('textbox', { name: 'Ask or search your documents' })
-  await question.fill('Names')
-  assert.equal(await page.getByRole('button', { name: 'Ask', exact: true }).isDisabled(), true)
-  assert.equal(await page.getByRole('button', { name: 'Search', exact: true }).isEnabled(), true)
-}))
-
-test('renders each of two adjacent citations as a separate source control', () => withPage(async (page) => {
-  const secondSource = {
-    ...source,
-    chunk_id: 'known-3',
-    location: 'Paragraph 3',
-    citation: 2,
-  }
-  await page.route('**/api/config', route => route.fulfill({ json: { configured: true } }))
-  await page.route('**/api/documents', route => route.fulfill({
-    json: [{ id: 'known', name: 'Research notes.txt', status: 'ready', error: null }],
-  }))
-  await page.route('**/api/chat', route => route.fulfill({
-    json: { answer: 'The notes make the timing clear [2][1].', sources: [source, secondSource] },
-  }))
-  await page.goto(origin + '/chat')
-  await page.getByRole('textbox', { name: 'Ask or search your documents' }).fill('When?')
-  await page.getByRole('button', { name: 'Ask', exact: true }).click()
-  await page.getByRole('button', { name: /Citation 2/ }).click({ timeout: 4000 })
-  const excerpt = page.getByRole('dialog')
-  await excerpt.getByText('Paragraph 3').waitFor()
-  await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: /Citation 1/ }).click()
-  await excerpt.getByText('Paragraph 2').waitFor()
-}))
-
-test('retries catalog and config after startup failures while keeping the draft question', () => withPage(async (page) => {
-  let available = false
-  await page.route('**/api/config', route => available
-    ? route.fulfill({ json: { configured: true } })
-    : route.fulfill({ status: 503, json: { detail: 'The answer service is starting.' } }))
-  await page.route('**/api/documents', route => available
-    ? route.fulfill({ json: [{ id: 'known', name: 'Research notes.txt', status: 'ready', error: null }] })
-    : route.fulfill({ status: 503, json: { detail: 'The catalog is starting.' } }))
-  await page.goto(origin + '/chat')
-  const question = page.getByRole('textbox', { name: 'Ask or search your documents' })
-  await question.fill('What were the results?')
-  await page.getByText('The answer service is starting.').waitFor()
-  await page.getByText('The catalog is starting.').waitFor()
-
-  available = true
-  await page.getByRole('button', { name: 'Check answer setup' }).click({ timeout: 4000 })
-  await page.getByRole('button', { name: 'Retry documents' }).click()
-  await page.getByRole('button', { name: 'Ask', exact: true }).waitFor()
-  await page.getByRole('button', { name: 'View Research notes.txt' }).waitFor()
-  assert.equal(await page.getByRole('button', { name: 'Ask', exact: true }).isEnabled(), true)
-  assert.equal(await question.inputValue(), 'What were the results?')
-}))
-
-test('introduces the assistant on home and opens a separate workspace', () => withPage(async (page) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.route('**/api/config', route => route.fulfill({ json: { configured: false } }))
-  await page.route('**/api/documents', route => route.fulfill({ json: [] }))
+test('homepage uses a single intro, links directly to chat, and fits mobile', () => withPage(async page => {
+  await fixture(page)
   await page.goto(origin + '/home')
+  assert.equal(await page.locator('a[href*="#"]').count(), 0)
   assert.equal(await page.getByRole('textbox', { name: 'Ask or search your documents' }).count(), 0)
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
-  await page.getByRole('link', { name: /Start chatting/i }).first().click()
-  await page.waitForURL('**/chat')
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390)
+  await page.getByRole('link', { name: /Start chatting/i }).click()
+  await page.waitForURL(/\/chat(?:\?|$)/)
   await page.getByRole('textbox', { name: 'Ask or search your documents' }).waitFor()
   await page.goBack()
-  await page.getByRole('link', { name: /Start chatting/i }).first().waitFor()
-}))
+  await page.getByRole('link', { name: /Start chatting/i }).waitFor()
+}, { viewport: { width: 390, height: 844 } }))
 
-test('sets a model in chat, previews a previous document and extracts cited technical details', () => withPage(async (page) => {
-  const config = { configured: false, base_url: '', model: '', has_key: false, source: 'none' }
-  await page.route('**/api/config', async route => {
-    if (route.request().method() === 'PUT') {
-      const submitted = route.request().postDataJSON()
-      assert.deepEqual(submitted, {
-        base_url: 'https://provider.example/v1',
-        model: 'sample-model',
-        api_key: 'example-local-test-key',
-      })
-      Object.assign(config, { ...submitted, configured: true, has_key: true, source: 'runtime' })
-      delete config.api_key
-    }
-    await route.fulfill({ json: config })
-  })
-  await page.route('**/api/documents', route => route.fulfill({
-    json: [{ id: 'known', name: 'Research notes.txt', status: 'ready', error: null }],
-  }))
-  await page.route('**/api/documents/known/passages*', route => route.fulfill({
-    json: { sources: [source], next_offset: null },
-  }))
-  await page.route('**/api/extract', route => {
-    assert.deepEqual(route.request().postDataJSON(), { document_ids: ['known'] })
-    return route.fulfill({ json: { answer: 'Run the follow-up after six weeks [1].', sources: [source] } })
-  })
-  await page.goto(origin + '/chat')
-  await page.getByRole('button', { name: 'Model settings', exact: true }).click()
-  let dialog = page.getByRole('dialog')
-  await dialog.getByLabel('API base URL').fill('https://provider.example/v1')
-  await dialog.getByLabel('Model ID').fill('sample-model')
-  await dialog.getByLabel('API key').fill('example-local-test-key')
-  await dialog.getByRole('button', { name: 'Save settings' }).click()
-  await dialog.waitFor({ state: 'hidden' })
-  assert.equal(await page.evaluate(() => Object.values(localStorage).join(' ').includes('example-local-test-key')), false)
-
-  await page.getByRole('button', { name: 'View Research notes.txt' }).click()
-  dialog = page.getByRole('dialog')
-  await dialog.getByText(source.excerpt).waitFor()
-  await page.keyboard.press('Escape')
+test('questions and extraction use the active chat and show working citations', () => withPage(async page => {
+  const requests = []
+  await fixture(page, { onQuery: (path, body) => requests.push([path, body]) })
+  await page.goto(origin + '/chat?chat=chat-1')
+  const question = page.getByRole('textbox', { name: 'Ask or search your documents' })
   await page.getByRole('combobox', { name: 'Search in' }).selectOption('known')
-  await page.getByRole('button', { name: 'Extract technical details' }).click()
+  await question.fill('What is the acknowledgement deadline?')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
   await page.getByRole('button', { name: /Citation 1/ }).click()
   await page.getByRole('dialog').getByText(source.excerpt).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Extract technical details' }).click()
+  await page.getByRole('button', { name: /Citation 1/ }).last().waitFor()
+  assert.deepEqual(requests, [
+    ['/api/chat', { question: 'What is the acknowledgement deadline?', document_ids: ['known'], chat_id: 'chat-1', config_version: 'version-1' }],
+    ['/api/extract', { document_ids: ['known'], chat_id: 'chat-1', config_version: 'version-1' }],
+  ])
+}))
+
+test('starts a standalone chat and the draft is addressed to that chat', () => withPage(async page => {
+  const requests = []
+  await fixture(page, { onQuery: (path, body) => requests.push([path, body]) })
+  await page.goto(origin + '/chat')
+  const newChatButton = page.getByRole('button', { name: 'New chat', exact: true })
+  await newChatButton.waitFor()
+  await newChatButton.click()
+  await page.waitForURL(/chat=new-chat/)
+  await page.getByRole('textbox', { name: 'Ask or search your documents' }).fill('triage')
+  await page.locator('form').getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('heading', { name: 'Search results' }).waitFor()
+  assert.equal(requests[0][1].chat_id, 'new-chat')
+}))
+
+test('a first question from the empty chat is scoped and saved, and a config conflict keeps the draft', () => withPage(async page => {
+  const requests = []
+  await fixture(page, { onQuery: (path, body) => requests.push([path, body]), conflictOnFirstQuery: true })
+  await page.goto(origin + '/chat')
+  const prompt = page.getByRole('textbox', { name: 'Ask or search your documents' })
+  await prompt.fill('What belongs in this new chat?')
+  const configRefresh = page.waitForResponse(response => response.url().endsWith('/api/config'))
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.getByRole('alert').getByText(/model selection changed/i).waitFor()
+  await configRefresh
+  assert.equal(await prompt.inputValue(), 'What belongs in this new chat?')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.waitForURL(/chat=new-chat/)
+  assert.equal(requests[0][1].chat_id, 'new-chat')
+  assert.equal(requests[0][1].config_version, 'version-1')
+  assert.equal(requests[1][1].chat_id, 'new-chat')
+  assert.equal(requests[1][1].config_version, 'version-2')
+}, { viewport: { width: 1280, height: 900 } }))
+
+test('pastes a key once and keeps it out of browser storage', () => withPage(async page => {
+  await fixture(page, { config: unconfigured })
+  await page.goto(origin + '/chat?chat=chat-1')
+  await page.getByRole('button', { name: 'API keys', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Provider key', { exact: true }).fill('gsk_local_test')
+  await dialog.getByRole('button', { name: 'Add key' }).click()
+  await dialog.getByText('Groq', { exact: true }).first().waitFor()
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+  const model = page.getByRole('combobox', { name: 'Answer model' })
+  await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PUT' && response.url().endsWith('/api/model')),
+    model.selectOption({ label: 'Alternate model' }),
+  ])
+  assert.equal(await page.evaluate(() => [...Object.values(localStorage), ...Object.values(sessionStorage)].join(' ').includes('gsk_local_test')), false)
+}))
+
+test('opens a workspace and creates a chat under it', () => withPage(async page => {
+  await fixture(page)
+  await page.goto(origin + '/chat')
+  await page.getByRole('button', { name: 'New workspace', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Workspace name').fill('Operations')
+  await dialog.getByRole('button', { name: 'Create workspace' }).click()
+  await page.waitForURL(/workspace=workspace-1/)
+  await page.getByRole('button', { name: 'New chat in Operations', exact: true }).click()
+  await page.waitForURL(/chat=new-chat/)
+  await page.getByRole('textbox', { name: 'Ask or search your documents' }).waitFor()
+}))
+
+test('folder upload sends relative paths with the active chat scope', () => withPage(async page => {
+  const fs = require('node:fs/promises')
+  const path = require('node:path')
+  const os = require('node:os')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sm-folders-'))
+  try {
+    const folder = path.join(root, 'Specs')
+    await fs.mkdir(folder)
+    await fs.writeFile(path.join(folder, 'incoming.txt'), 'Draft specification.')
+    await fs.writeFile(path.join(folder, 'ignore.bin'), 'Unsupported file.')
+    const uploads = []
+    await fixture(page, { onUpload: (url, body) => uploads.push([url, body]) })
+    await page.goto(origin + '/chat?chat=chat-1')
+    await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === '/api/documents'),
+      page.locator('input[webkitdirectory]').setInputFiles(folder),
+    ])
+    assert.equal(uploads.length, 1)
+    const [url, payload] = uploads[0]
+    assert.equal(url.searchParams.get('chat_id'), 'chat-1')
+    assert.match(payload, /Specs\/incoming\.txt/)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}))
+
+test('first upload gives a blank chat a stable URL before indexing finishes', () => withPage(async page => {
+  await fixture(page)
+  const fs = require('node:fs/promises')
+  const path = require('node:path')
+  const os = require('node:os')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sm-first-upload-'))
+  try {
+    const file = path.join(root, 'handoff.txt')
+    await fs.writeFile(file, 'Use this chat to review the handoff.')
+    await page.goto(origin + '/chat')
+    await Promise.all([
+      page.waitForURL(/chat=new-chat/),
+      page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === '/api/documents'),
+      page.locator('input[aria-label="Files to upload"]').setInputFiles(file),
+    ])
+    assert.match(page.url(), /chat=new-chat/)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}))
+
+test('sidebar search looks across prior documents independently from the active chat', () => withPage(async page => {
+  const requests = []
+  await fixture(page, { onQuery: (path, body) => requests.push([path, body]) })
+  await page.goto(origin + '/chat?chat=chat-1')
+  await page.getByRole('complementary', { name: 'Chat sidebar' }).getByRole('button', { name: 'Search', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Search documents' })
+  await dialog.getByRole('searchbox', { name: 'Search all documents' }).fill('on-call')
+  await dialog.getByRole('button', { name: 'Search', exact: true }).click()
+  await dialog.getByRole('heading', { name: 'Search results' }).waitFor()
+  assert.deepEqual(requests, [['/api/search', { question: 'on-call' }]])
+  assert.match(page.url(), /chat=chat-1/)
 }))

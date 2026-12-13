@@ -1,4 +1,4 @@
-async function request(path, options = {}) {
+export async function request(path, options = {}) {
   let response
   try {
     response = await fetch(`/api/${path}`, options)
@@ -17,37 +17,54 @@ async function request(path, options = {}) {
   return body
 }
 
-export const getConfig = (signal) => request('config', { signal })
-export const getDocuments = (signal) => request('documents', { signal })
+const jsonRequest = (path, body, method = 'POST') => request(path, {
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
 
-export function uploadDocument(file) {
+function documentPath({ chatId, workspaceId } = {}) {
+  const params = new URLSearchParams()
+  if (chatId) params.set('chat_id', chatId)
+  if (workspaceId) params.set('workspace_id', workspaceId)
+  return params.size ? `documents?${params}` : 'documents'
+}
+
+export const getConfig = (signal) => request('config', { signal })
+export const getOrganization = (signal) => request('organization', { signal })
+export const getChat = (id, signal) => request(`chats/${encodeURIComponent(id)}`, { signal })
+export const createChat = (workspaceId) => jsonRequest('chats', { workspace_id: workspaceId ?? null })
+export const createWorkspace = (name) => jsonRequest('workspaces', { name })
+export const getDocuments = (target, signal) => request(documentPath(target), { signal })
+
+export function uploadDocument(file, target) {
   const body = new FormData()
   body.append('file', file)
-  return request('documents', { method: 'POST', body })
+  if (file.webkitRelativePath) body.append('relative_path', file.webkitRelativePath)
+  return request(documentPath(target), { method: 'POST', body })
 }
 
-export function queryDocuments(action, question, documentId) {
+export function queryDocuments(action, question, documentId, chatId, configVersion) {
   const body = { question }
   if (documentId) body.document_ids = [documentId]
-  return request(action, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+  if (chatId) body.chat_id = chatId
+  if (configVersion && action !== 'search') body.config_version = configVersion
+  return jsonRequest(action, body)
 }
 
-export const getDocumentPassages = (documentId, offset, signal) => request(`documents/${encodeURIComponent(documentId)}/passages?offset=${offset}`, { signal })
+export const getDocumentPassages = (documentId, offset, target, signal) => {
+  const params = new URLSearchParams({ offset: String(offset) })
+  if (target?.chatId) params.set('chat_id', target.chatId)
+  if (target?.workspaceId) params.set('workspace_id', target.workspaceId)
+  return request(`documents/${encodeURIComponent(documentId)}/passages?${params}`, { signal })
+}
 
-export const saveConfig = (config) => request('config', {
-  method: 'PUT',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(config),
-})
-
+export const saveConfig = (config) => jsonRequest('config', config, 'PUT')
 export const resetConfig = () => request('config', { method: 'DELETE' })
 
-export const extractDocument = (documentId) => request('extract', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ document_ids: [documentId] }),
-})
+export function extractDocument(documentId, chatId, configVersion) {
+  const body = { document_ids: [documentId] }
+  if (chatId) body.chat_id = chatId
+  if (configVersion) body.config_version = configVersion
+  return jsonRequest('extract', body)
+}

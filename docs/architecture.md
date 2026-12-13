@@ -6,7 +6,7 @@ flowchart LR
     API --> Ingest[PDF / DOCX / TXT extraction]
     Ingest --> Split[LangChain section-level chunks]
     Split --> Chroma[Chroma and local embeddings]
-    API --> SQLite[SQLite uploads and status]
+    API --> SQLite[SQLite documents, memberships and conversations]
     API --> Settings[In-memory model settings]
     API --> Search[Scoped retrieval and technical extraction]
     Search --> Chroma
@@ -30,13 +30,17 @@ comes from disk-backed retrieval. A citation confirms which excerpt the model
 referenced. It provides material for a reader to check the claim.
 
 The introductory `/home` page uses synthetic examples. The `/chat` workspace
-supports uploads, history, chat and model configuration. Document preview reads
+supports standalone chats and workspace chats with persisted transcripts.
+SQLite records workspace and chat attachments and folder-relative names while
+the underlying document index deduplicates identical bytes. A chat retrieves
+from its attachments and the attachments shared by its parent workspace.
+Global search is available through the sidebar. Document preview reads
 stored Chroma chunks in source order with pagination. Technical extraction scopes
 retrieval to one document and directs the answer model to report the technical
 requirements and constraints supported by the evidence. It goes through the
 same citation validation as chat.
 
-Model settings entered in the UI live in the server process. The API never
+Provider keys entered in the UI are verified against the provider's model API and live in the server process. The API never
 returns a key to the browser. On restart, only environment configuration is loaded.
 
 The backend's upload/catalog, retrieval, and provider interfaces can be used

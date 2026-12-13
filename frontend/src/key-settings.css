@@ -1,0 +1,60 @@
+.sm-workspace .key-dialog {
+  width: min(100% - 32px, 600px);
+  max-height: min(100% - 32px, 760px);
+  overflow-y: auto;
+}
+
+.sm-workspace .key-connect { margin-top: 18px; }
+.sm-workspace .key-connect-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sm-workspace .key-connect-actions input { flex: 1 1 184px; min-width: 0; }
+.sm-workspace .key-feedback { color: var(--accent); font-size: .875rem; }
+.sm-workspace .key-providers { margin-top: 22px; }
+.sm-workspace .key-providers h3 { margin: 0 0 10px; font-size: .9375rem; }
+.sm-workspace .key-providers ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+
+.sm-workspace .key-provider {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 9px;
+  background: var(--surface-low);
+}
+
+.sm-workspace .key-provider strong, .sm-workspace .key-provider small { display: block; }
+.sm-workspace .key-provider small { margin-top: 2px; color: var(--on-surface-variant); }
+.sm-workspace .key-custom { border-top: 1px solid var(--outline-variant); padding: 12px 0 0; }
+.sm-workspace .key-custom summary { cursor: pointer; color: var(--accent); font-size: .875rem; }
+.sm-workspace .key-done { margin-top: 18px; }
+
+.sm-workspace .model-picker { min-width: 0; display: grid; gap: 4px; }
+.sm-workspace .model-picker select {
+  width: min(182px, 42vw);
+  max-width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 7px;
+  color: var(--on-surface);
+  background: var(--surface-low);
+  text-overflow: ellipsis;
+}
+
+.sm-workspace .model-picker-button { min-width: 0; max-width: min(196px, 48vw); }
+.sm-workspace .model-picker-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sm-workspace .key-picker-error { margin: 0; font-size: .8rem; color: #8e332b; }
+.sm-workspace .key-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -1,6 +1,7 @@
 """Server-configured OpenAI-compatible chat completions transport."""
 
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from ipaddress import ip_address
@@ -21,6 +22,120 @@ def is_loopback_host(host: str) -> bool:
 
 class ProviderError(RuntimeError):
     """The configured provider could not return a usable answer."""
+
+
+@dataclass(frozen=True)
+class ProviderDirectory:
+    id: str
+    name: str
+    base_url: str
+
+
+_DIRECTORIES = {
+    provider.id: provider for provider in (
+        ProviderDirectory("openai", "OpenAI", "https://api.openai.com/v1"),
+        ProviderDirectory("groq", "Groq", "https://api.groq.com/openai/v1"),
+        ProviderDirectory("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+        ProviderDirectory("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
+    )
+}
+_NON_CHAT_ID_PARTS = {
+    "openai": ("embedding", "gpt-image", "dall-e", "realtime", "transcribe", "whisper", "tts", "moderation", "-instruct", "o1-pro", "o3-pro"),
+    "groq": ("whisper", "speech", "tts", "guard", "moderation"),
+    "gemini": ("-image", "-tts", "live", "embedding"),
+}
+
+
+def provider_for_key(key: str) -> ProviderDirectory | None:
+    if key.startswith("gsk_"):
+        return _DIRECTORIES["groq"]
+    if key.startswith(("AIzaSy", "AQ.")):
+        return _DIRECTORIES["gemini"]
+    if key.startswith("sk-or-"):
+        return _DIRECTORIES["openrouter"]
+    if key.startswith(("sk-proj-", "sk-svcacct-")) or re.fullmatch(r"sk-[A-Za-z0-9]{48}", key):
+        return _DIRECTORIES["openai"]
+    return None
+
+
+def _candidate_models(client: httpx.Client, directory: ProviderDirectory, key: str) -> list:
+    if directory.id == "gemini":
+        models = []
+        token = None
+        seen_tokens = set()
+        while True:
+            params = {"pageSize": 250}
+            if token:
+                params["pageToken"] = token
+            response = client.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                headers={"x-goog-api-key": key},
+                params=params,
+            )
+            response.raise_for_status()
+            page = response.json()
+            models.extend(page["models"])
+            token = page.get("nextPageToken")
+            if not token or token in seen_tokens:
+                return models
+            seen_tokens.add(token)
+
+    headers = {"Authorization": f"Bearer {key}"}
+    models_path = "/models"
+    if directory.id == "openrouter":
+        client.get(f"{directory.base_url}/key", headers=headers).raise_for_status()
+        models_path = "/models/user"
+    response = client.get(f"{directory.base_url}{models_path}", headers=headers)
+    response.raise_for_status()
+    return response.json()["data"]
+
+
+def _chat_model(item: dict, provider_id: str) -> tuple[str, str] | None:
+    if provider_id == "gemini":
+        methods = item.get("supportedGenerationMethods")
+        resource = item.get("name")
+        if not isinstance(methods, list) or "generateContent" not in methods or not isinstance(resource, str):
+            return None
+        model_id, label = resource.removeprefix("models/"), item.get("displayName")
+    else:
+        model_id, label = item.get("id"), item.get("name")
+    if not isinstance(model_id, str) or not 0 < len(model_id) <= 256:
+        return None
+    excluded = _NON_CHAT_ID_PARTS.get(provider_id, ())
+    if item.get("active") is False or any(part in model_id.lower() for part in excluded):
+        return None
+    if provider_id == "openai" and re.match(r"^gpt-\d+(?:\.\d+)*-pro(?:-|$)", model_id.lower()):
+        return None
+    if provider_id == "openrouter":
+        endpoints = item.get("endpoints")
+        if isinstance(endpoints, list) and "/api/v1/chat/completions" not in endpoints:
+            return None
+    architecture = item.get("architecture")
+    if isinstance(architecture, dict):
+        modalities = architecture.get("output_modalities")
+        if isinstance(modalities, list) and "text" not in modalities:
+            return None
+    return model_id, label[:256] if isinstance(label, str) and label.strip() else model_id
+
+
+def discover_models(
+    directory: ProviderDirectory, key: str, *, transport: httpx.BaseTransport | None = None,
+) -> list[tuple[str, str]]:
+    """Check the key and return discoverable chat models without sending any prompts."""
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=False, trust_env=False, transport=transport) as client:
+            candidates = _candidate_models(client, directory, key)
+        if not isinstance(candidates, list):
+            raise ValueError
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise ProviderError("Could not verify the provider key.") from None
+
+    models = {}
+    for item in candidates:
+        candidate = _chat_model(item, directory.id) if isinstance(item, dict) else None
+        if candidate is not None:
+            models.setdefault(*candidate)
+    return list(models.items())
 
 
 @dataclass(frozen=True)

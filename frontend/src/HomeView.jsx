@@ -1,81 +1,56 @@
-import { ArrowRight, FileText, MessageSquare, ScanText, Search } from 'lucide-react'
+import { ArrowRight, ArrowUp, FileText, FolderClosed, MessageSquare, Paperclip, Search, SquarePen } from 'lucide-react'
 import './landing.css'
+
+const features = [
+  [FileText, 'Check answers against the original page or section.'],
+  [FolderClosed, 'Keep one-off chats and shared project documents organized.'],
+  [Search, 'Find past uploads and extract technical requirements.'],
+]
 
 function ChatPreview() {
   return (
-    <div className="landing-preview landing-answer-preview">
-      <p className="landing-preview-question">When do we start a rollback?</p>
-      <p className="landing-preview-answer">
-        When the production error rate exceeds 2% for five consecutive minutes.
-      </p>
-      <div className="landing-preview-source">
-        <FileText size={14} aria-hidden="true" />
-        <span>Release approval SOP · Rollback trigger</span>
+    <figure className="landing-chat-preview">
+      <figcaption>Sample chat using the release approval SOP</figcaption>
+      <div className="landing-preview-frame">
+        <aside className="landing-preview-sidebar" aria-label="Example sidebar">
+          <div className="landing-preview-brand">
+            <img src="/sm-digital-logo.png" alt="SM Digital" width="504" height="149" />
+          </div>
+          <ul className="landing-preview-nav">
+            <li><SquarePen size={15} aria-hidden="true" /><span>New chat</span></li>
+            <li><FolderClosed size={15} aria-hidden="true" /><span>Workspaces</span></li>
+            <li><Search size={15} aria-hidden="true" /><span>Search documents</span></li>
+          </ul>
+          <div className="landing-preview-history">
+            <p>Recent chats</p>
+            <div><MessageSquare size={14} aria-hidden="true" /><span>Release planning</span></div>
+          </div>
+        </aside>
+
+        <div className="landing-preview-main">
+          <div className="landing-preview-thread">
+            <p className="landing-preview-question">When do we start a rollback?</p>
+            <div className="landing-preview-answer">
+              <p>Start a rollback when the production error rate exceeds 2% for five consecutive minutes.</p>
+              <div className="landing-preview-source">
+                <FileText size={16} aria-hidden="true" />
+                <div><strong>Release approval SOP</strong><span>Rollback trigger</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div className="landing-preview-composer">
+            <p>Ask about your documents…</p>
+            <div className="landing-preview-composer-tools" aria-hidden="true">
+              <Paperclip size={17} />
+              <span><ArrowUp size={16} /></span>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+    </figure>
   )
 }
-
-function ExtractionPreview() {
-  return (
-    <div className="landing-preview landing-extraction-preview">
-      <p className="landing-preview-filename">
-        <FileText size={14} aria-hidden="true" /> Atlas technical proposal
-      </p>
-      <dl>
-        <div><dt>Integrity check</dt><dd>SHA-256 checksums</dd></div>
-        <div><dt>Recovery target</dt><dd>45 minutes</dd></div>
-        <div><dt>Evidence</dt><dd>Proposal, p. 1</dd></div>
-      </dl>
-    </div>
-  )
-}
-
-const previousDocuments = [
-  ['Atlas technical proposal', 'PDF'],
-  ['Operations handoff', 'DOCX'],
-  ['Release approval SOP', 'TXT'],
-]
-
-function DocumentsPreview() {
-  return (
-    <div className="landing-preview landing-documents-preview">
-      <p className="landing-preview-filename">
-        <Search size={14} aria-hidden="true" /> Previously uploaded
-      </p>
-      <ul>
-        {previousDocuments.map(([name, format]) => (
-          <li key={name}>
-            <FileText size={14} aria-hidden="true" />
-            <span>{name}</span>
-            <span className="landing-format">{format}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-const examples = [
-  {
-    title: 'Ask with sources',
-    description: 'Open the passage behind an answer and check it in context.',
-    Icon: MessageSquare,
-    Preview: ChatPreview,
-  },
-  {
-    title: 'Extract technical requirements',
-    description: 'Pull requirements, dependencies, and risks from specs and handoffs.',
-    Icon: ScanText,
-    Preview: ExtractionPreview,
-  },
-  {
-    title: 'Revisit past documents',
-    description: 'Browse earlier uploads or narrow your search to one document.',
-    Icon: FileText,
-    Preview: DocumentsPreview,
-  },
-]
 
 export default function HomeView() {
   return (
@@ -86,39 +61,25 @@ export default function HomeView() {
             <img src="/sm-digital-logo.png" alt="SM Digital home" width="504" height="149" />
           </a>
           <nav aria-label="Primary">
-            <a href="#examples">Examples</a>
             <a href="/chat">Chat</a>
           </nav>
         </div>
       </header>
 
-      <main className="landing-width">
-        <section className="landing-hero" aria-labelledby="landing-title">
-          <h1 id="landing-title">Your team’s knowledge, in reach</h1>
-          <p>Ask questions about project files, technical specifications, and SOPs. See where each answer came from.</p>
+      <main className="landing-width landing-hero" aria-labelledby="landing-title">
+        <section className="landing-intro">
+          <h1 id="landing-title"><span>Ask your files.</span>{' '}<span>Find the source.</span></h1>
+          <p>Get answers from your project documents, technical specifications, and SOPs.</p>
+          <ul className="landing-features">
+            {features.map(([Icon, text]) => (
+              <li key={text}><Icon size={20} strokeWidth={1.75} aria-hidden="true" /><span>{text}</span></li>
+            ))}
+          </ul>
           <a className="landing-start" href="/chat">
             Start chatting <ArrowRight size={18} aria-hidden="true" />
           </a>
         </section>
-
-        <section className="landing-examples" id="examples" aria-labelledby="landing-examples-title">
-          <div className="landing-examples-heading">
-            <h2 id="landing-examples-title">See what the assistant can do</h2>
-            <p>Examples from sample documents</p>
-          </div>
-          <div className="landing-grid">
-            {examples.map(({ title, description, Icon, Preview }) => (
-              <article className="landing-example" key={title}>
-                <div className="landing-example-copy">
-                  <Icon size={20} strokeWidth={1.7} aria-hidden="true" />
-                  <h3>{title}</h3>
-                  <p>{description}</p>
-                </div>
-                <Preview />
-              </article>
-            ))}
-          </div>
-        </section>
+        <ChatPreview />
       </main>
     </div>
   )

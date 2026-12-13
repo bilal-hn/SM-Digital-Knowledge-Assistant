@@ -48,6 +48,16 @@ class AnswerService:
     def configured(self) -> bool:
         return self._provider is not None
 
+    def with_source_names(self, document_names: dict[str, str]) -> "AnswerService":
+        def scoped_search(question: str, document_ids: list[str] | None):
+            return [
+                {**source, "document_name": document_names[source["document_id"]]}
+                for source in self._search(question, document_ids)
+                if source["document_id"] in document_names
+            ]
+
+        return AnswerService(scoped_search, self._provider)
+
     def answer(self, question: str, document_ids: list[str] | None = None) -> dict:
         if not isinstance(question, str) or not question.strip():
             raise ValueError("Question cannot be empty.")

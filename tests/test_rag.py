@@ -140,7 +140,7 @@ def test_injection_is_blocked_before_search():
     assert "change how I work" in result["answer"]
 
 
-@pytest.mark.parametrize("secret", ["gsk_" + "A" * 30, "sk-proj-" + "B_" * 30])
+@pytest.mark.parametrize("secret", ["gsk_" + "A" * 30, "sk-proj-" + "B_" * 30, "AQ." + "C_" * 30])
 def test_credentials_are_redacted_in_questions_passages_and_output(secret):
     source = passage("a", f"The reference token is {secret}.")
 
@@ -240,3 +240,15 @@ def test_technical_output_requires_citations_for_claims_formatted_as_headings():
     response = "## The proposal requires annual audits\n- Use the interface v2 [1]."
     passage = {"chunk_id": "proposal:0"}
     assert check_output_rails(response, [passage], headings=("Requirements",)) == ("", [])
+
+
+def test_gemini_style_credential_is_removed_from_stored_chat(tmp_path):
+    from backend.catalog import Catalog
+
+    secret = "AQ." + "C_" * 30
+    store = Catalog(tmp_path).conversations
+    chat = store.create_chat(None)
+    store.record(chat["id"], "search", f"Where is {secret} mentioned?", {"sources": []})
+    saved = store.get_chat(chat["id"], include_messages=True)
+    assert secret not in str(saved)
+    assert "[REDACTED_API_KEY]" in saved["messages"][0]["question"]
