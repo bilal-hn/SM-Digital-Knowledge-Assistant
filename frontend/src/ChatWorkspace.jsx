@@ -333,7 +333,7 @@ function ChatView({ chatId, workspace, config, configError, onConfig, onRetryCon
       </div>
       </div>
       {documentsOpen && <WorkspacePanel title="Chat documents" onClose={() => setDocumentsOpen(false)}>{documentList}</WorkspacePanel>}
-      {source && <CitationReader source={source} target={{ chatId }} onClose={closeSource} />}
+      {source && <CitationReader source={source} target={{ chatId: activeChatId }} onClose={closeSource} />}
     </section>
   )
 }

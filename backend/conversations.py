@@ -126,6 +126,34 @@ class Conversations:
                 ]
             return result
 
+    def recent_answer_history(self, chat_id: str, document_ids: list[str] | None, limit: int = 8) -> list[dict]:
+        """Load bounded, cited turns relevant to the current document scope."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT action, question, result FROM chat_messages "
+                "WHERE chat_id = ? AND action = 'chat' ORDER BY id DESC LIMIT ?",
+                (chat_id, limit * 4),
+            )
+            history = []
+            for row in rows:
+                result = json.loads(row["result"])
+                sources = result.get("sources", [])
+                if not result.get("answer") or not sources:
+                    continue
+                cited_ids = {source.get("document_id") for source in sources}
+                if not cited_ids or None in cited_ids:
+                    continue
+                if document_ids is not None and not cited_ids.issubset(document_ids):
+                    continue
+                history.append({
+                    "action": row["action"],
+                    "question": redact_secrets(row["question"])[:300],
+                    "answer": redact_secrets(result["answer"])[:1200],
+                })
+                if len(history) == limit:
+                    break
+        return list(reversed(history))
+
     def workspace_exists(self, workspace_id: str) -> bool:
         with self._connect() as connection:
             return connection.execute("SELECT 1 FROM workspaces WHERE id = ?", (workspace_id,)).fetchone() is not None

@@ -12,6 +12,7 @@ from backend.guardrails import (
 
 from .generator import INSUFFICIENT_EVIDENCE, build_conversation_messages
 from .provider import Provider, ProviderError, provider_from_env
+from .query_router import classify_query, contextualize_follow_up, conversation_reply
 
 __all__ = ["AnswerService", "NotConfiguredError", "ProviderError", "provider_from_env"]
 
@@ -32,6 +33,10 @@ _TECHNICAL_QUERIES = (
     "technical requirements project specifications performance limits mandatory standards",
     "systems integrations interfaces APIs implementation dependencies technical constraints",
     "acceptance criteria validation tests security reliability risks assumptions",
+)
+_OVERVIEW_QUERIES = (
+    "document title abstract introduction purpose and main subject",
+    "overview summary key ideas findings and conclusions",
 )
 
 
@@ -58,16 +63,55 @@ class AnswerService:
 
         return AnswerService(scoped_search, self._provider)
 
-    def answer(self, question: str, document_ids: list[str] | None = None) -> dict:
+    def answer(
+        self, question: str, document_ids: list[str] | None = None,
+        chat_history: list[dict] | None = None,
+    ) -> dict:
         if not isinstance(question, str) or not question.strip():
             raise ValueError("Question cannot be empty.")
 
         input_result = check_input_rails(question)
         if input_result.action == RailAction.BLOCK:
             return {"answer": input_result.sanitized_text, "sources": []}
-        self._require_provider()
         question = input_result.sanitized_text
-        return self._generate(question, self._search(question, document_ids), document_ids)
+        intent = classify_query(question, chat_history)
+        if intent == "CONVERSATIONAL":
+            return {"answer": conversation_reply(question), "sources": []}
+        self._require_provider()
+        if intent == "DOCUMENT_OVERVIEW":
+            matches = self._overview_matches(question, document_ids)
+        else:
+            search_query = contextualize_follow_up(question, chat_history or []) if intent == "FOLLOW_UP" else question
+            matches = self._search(search_query, document_ids)
+        return self._generate(
+            question, matches, document_ids,
+            chat_history=chat_history if intent == "FOLLOW_UP" else None,
+        )
+
+    def _overview_matches(self, question: str, document_ids: list[str] | None) -> list[dict]:
+        if document_ids and len(document_ids) > 1:
+            by_document = []
+            for document_id in document_ids:
+                search_results = self._search(
+                    f"{question} abstract introduction purpose main topic", [document_id],
+                )
+                unique = {match["chunk_id"]: match for match in search_results}
+                by_document.append(list(unique.values())[:3])
+            representative = [
+                passages[index]
+                for index in range(3)
+                for passages in by_document
+                if len(passages) > index
+            ]
+            if representative:
+                return representative
+        ranked_matches = (self._search(query, document_ids) for query in (question, *_OVERVIEW_QUERIES))
+        unique = {}
+        for rank in zip_longest(*ranked_matches):
+            for match in rank:
+                if match is not None:
+                    unique.setdefault(match["chunk_id"], match)
+        return list(unique.values())
 
     def extract(self, document_id: str) -> dict:
         self._require_provider()
@@ -86,16 +130,24 @@ class AnswerService:
 
     def _generate(
         self, question: str, matches: Iterable[dict], document_ids: list[str] | None,
-        *, headings: tuple[str, ...] = (),
+        *, headings: tuple[str, ...] = (), chat_history: list[dict] | None = None,
     ) -> dict:
         chunks = check_retrieval_rails(matches, document_ids)
         if not chunks:
             return {"answer": INSUFFICIENT_EVIDENCE, "sources": []}
 
-        response = self._provider(build_conversation_messages(question, chunks))
+        response = self._provider(build_conversation_messages(question, chunks, chat_history))
         if not isinstance(response, str) or not response.strip():
             raise ProviderError("The answer provider returned an empty response.")
         answer, sources = check_output_rails(response, chunks, headings=headings)
+        refusal = " ".join(response.split()).rstrip(".!?").casefold()
+        if not sources and refusal not in {"insufficient_evidence", INSUFFICIENT_EVIDENCE.rstrip(".").casefold()}:
+            response = self._provider(build_conversation_messages(
+                question, chunks, chat_history, citation_retry=True,
+            ))
+            if not isinstance(response, str) or not response.strip():
+                raise ProviderError("The answer provider returned an empty response.")
+            answer, sources = check_output_rails(response, chunks, headings=headings)
         if not sources:
             return {"answer": INSUFFICIENT_EVIDENCE, "sources": []}
 

@@ -303,7 +303,13 @@ def create_app(catalog=None, answers=None) -> FastAPI:
         answers = _model_for_request(app, query.config_version)
         if query.chat_id:
             answers = answers.with_source_names(names)
-        result = _answer_request(answers.answer, query.question, ids)
+            history = catalog.conversations.recent_answer_history(query.chat_id, ids)
+        else:
+            history = None
+        if history:
+            result = _answer_request(answers.answer, query.question, ids, history)
+        else:
+            result = _answer_request(answers.answer, query.question, ids)
         return _record_result(catalog, query.chat_id, "chat", query.question, result)
 
     @app.post("/api/extract")

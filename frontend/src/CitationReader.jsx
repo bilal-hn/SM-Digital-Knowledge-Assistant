@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react'
-import { FileText, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { FileText, LoaderCircle, RotateCw, X } from 'lucide-react'
 import './citation-reader.css'
 
 function citedPage(location = '') {
@@ -17,13 +17,41 @@ function documentUrl(source, target) {
 
 export default function CitationReader({ source, target, onClose }) {
   const closeButton = useRef(null)
+  const [pdfState, setPdfState] = useState({ key: '', url: '', error: false })
+  const [attempt, setAttempt] = useState(0)
   const pdf = /\.pdf$/i.test(source.document_name)
   const page = citedPage(source.location)
-  const url = `${documentUrl(source, target)}#page=${page}`
+  const url = documentUrl(source, target)
+  const requestKey = `${url}:${attempt}`
 
   useEffect(() => {
     closeButton.current?.focus()
   }, [])
+
+  useEffect(() => {
+    if (!pdf) return undefined
+    const controller = new AbortController()
+    let objectUrl = ''
+    fetch(url, { signal: controller.signal })
+      .then(response => {
+        if (!response.ok || !response.headers.get('content-type')?.includes('application/pdf')) {
+          throw new Error('PDF preview endpoint unavailable')
+        }
+        return response.blob()
+      })
+      .then(blob => {
+        if (controller.signal.aborted) return
+        objectUrl = URL.createObjectURL(blob)
+        setPdfState({ key: requestKey, url: objectUrl, error: false })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPdfState({ key: requestKey, url: '', error: true })
+      })
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [pdf, url, requestKey])
 
   function handleKeyDown(event) {
     if (event.key === 'Escape') {
@@ -31,6 +59,8 @@ export default function CitationReader({ source, target, onClose }) {
       onClose()
     }
   }
+
+  const loadedPdf = pdfState.key === requestKey ? pdfState : null
 
   return (
     <aside className="citation-reader" aria-label="Citation source" onKeyDown={handleKeyDown}>
@@ -47,12 +77,21 @@ export default function CitationReader({ source, target, onClose }) {
         </button>
       </header>
       {pdf ? (
-        <iframe
-          key={`${source.document_id}:${page}`}
-          className="citation-pdf"
-          src={url}
-          title={`${source.document_name}, page ${page}`}
-        />
+        loadedPdf?.error ? (
+          <div className="citation-pdf-error" role="alert">
+            <p>PDF preview unavailable. Restart the SM Digital backend and try again.</p>
+            <button type="button" onClick={() => setAttempt(value => value + 1)}><RotateCw size={16} aria-hidden="true" /> Retry</button>
+          </div>
+        ) : loadedPdf?.url ? (
+          <iframe
+            key={`${source.document_id}:${page}`}
+            className="citation-pdf"
+            src={`${loadedPdf.url}#page=${page}`}
+            title={`${source.document_name}, page ${page}`}
+          />
+        ) : (
+          <div className="citation-pdf-loading" role="status"><LoaderCircle size={18} aria-hidden="true" /> Loading PDF…</div>
+        )
       ) : (
         <div className="citation-text-view">
           <p>{source.excerpt}</p>
