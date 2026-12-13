@@ -114,8 +114,9 @@ test('questions and extraction use the active chat and show working citations', 
   await question.fill('What is the acknowledgement deadline?')
   await page.getByRole('button', { name: 'Ask', exact: true }).click()
   await page.getByRole('button', { name: /Citation 1/ }).click()
-  await page.getByRole('dialog').getByText(source.excerpt).waitFor()
+  await page.locator('.citation-reader').getByText(source.excerpt).waitFor()
   await page.keyboard.press('Escape')
+  await page.locator('.citation-reader').waitFor({ state: 'detached' })
   await page.getByRole('button', { name: 'Extract technical details' }).click()
   await page.getByRole('button', { name: /Citation 1/ }).last().waitFor()
   assert.deepEqual(requests, [

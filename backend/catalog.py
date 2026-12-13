@@ -147,6 +147,15 @@ class Catalog:
             ).fetchone()
         return row["status"] if row else None
 
+    def document_file(self, document_id: str) -> dict | None:
+        """Return an uploaded original for an in-app document preview."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT name, extension, payload, status FROM documents WHERE id = ?",
+                (document_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
     def passages(self, document_id: str, offset: int, limit: int) -> list[dict]:
         return self._vectors.passages(document_id, offset, limit)
 

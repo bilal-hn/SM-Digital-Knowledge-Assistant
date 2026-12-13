@@ -7,6 +7,10 @@ function sourceLabel(source) {
   return `${source.document_name}, ${source.location}`
 }
 
+export function sourceKey(source) {
+  return `${source.document_id}:${source.chunk_id ?? source.location}`
+}
+
 function transformCitations(answer, sources) {
   const citationMap = new Map(sources.map((source, index) => [source.citation, index]))
   return answer.replace(/\[(\d+)\](?!\()/g, (reference, number) => {
@@ -29,6 +33,7 @@ function Answer({ answer, sources, onSelectSource }) {
             return (
               <button
                 className="citation"
+                data-source-key={sourceKey(source)}
                 type="button"
                 aria-label={`Citation ${children.join('')}, ${sourceLabel(source)}`}
                 onClick={() => onSelectSource(source)}
@@ -59,11 +64,11 @@ export default function ChatMessage({ result, onSelectSource }) {
       <div className="response">
         <h3>{responseLabels[action] || "Answer"}</h3>
         {answer && <Answer answer={answer} sources={sources} onSelectSource={onSelectSource} />}
-        {sources.length > 0 ? (
+        {sources.length > 0 && !answer ? (
           <ul className="source-list" aria-label="Sources">
             {sources.map(source => (
               <li key={source.chunk_id}>
-                <button className="source-button" type="button" onClick={() => onSelectSource(source)}>
+                <button className="source-button" data-source-key={sourceKey(source)} type="button" onClick={() => onSelectSource(source)}>
                   <FileText size={17} aria-hidden="true" />
                   <span>
                     <strong>{source.document_name}</strong>

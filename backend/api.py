@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
@@ -255,6 +255,31 @@ def create_app(catalog=None, answers=None) -> FastAPI:
             "sources": _name_sources(passages[:limit], names),
             "next_offset": offset + limit if len(passages) > limit else None,
         }
+
+    @app.get("/api/documents/{document_id}/file")
+    def read_document_file(
+        document_id: ResourceId,
+        chat_id: ResourceId | None = None,
+        workspace_id: ResourceId | None = None,
+    ):
+        catalog = app.state.catalog
+        scope = _document_scope(catalog, chat_id, workspace_id)
+        if scope is None:
+            raise HTTPException(400, "Choose a chat or workspace to open its document.")
+        if document_id not in _scope_document_names(catalog, scope):
+            raise HTTPException(404, "The requested document is not attached to this chat or workspace.")
+        document = catalog.document_file(document_id)
+        if document is None:
+            raise HTTPException(404, "The document could not be found.")
+        if document["extension"] != ".pdf":
+            raise HTTPException(415, "Only PDF files can be opened in the document reader.")
+        if document["status"] != "ready":
+            raise HTTPException(409, "The PDF must finish indexing first.")
+        return Response(
+            content=document["payload"],
+            media_type="application/pdf",
+            headers={"Content-Disposition": "inline; filename=\"document.pdf\""},
+        )
 
     @app.post("/api/search")
     def search(query: DocumentQuery):

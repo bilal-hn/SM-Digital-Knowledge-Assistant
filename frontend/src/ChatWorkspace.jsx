@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, FileText, Menu, Plus, Search, Sparkles } from 'lucide-react'
-import ChatMessage, { SourceExcerpt } from './ChatMessage'
+import ChatMessage, { sourceKey } from './ChatMessage'
+import CitationReader from './CitationReader'
 import { GlobalDocumentSearch, UploadControls, WorkspacePanel } from './DocumentTools'
 import Documents from './Documents'
 import ModelPicker from './ModelPicker'
@@ -111,6 +112,7 @@ function ChatView({ chatId, workspace, config, configError, onConfig, onRetryCon
   const [creating, setCreating] = useState(false)
   const latestResult = useRef(null)
   const composer = useRef(null)
+  const sourceTrigger = useRef('')
   const creatingOrUploading = useRef(false)
   const pendingChat = useRef(null)
   const configured = config?.configured === true
@@ -139,6 +141,20 @@ function ChatView({ chatId, workspace, config, configError, onConfig, onRetryCon
     setScope(id)
     setDocumentsOpen(false)
     requestAnimationFrame(() => composer.current?.focus())
+  }
+
+  function openSource(nextSource) {
+    sourceTrigger.current = sourceKey(nextSource)
+    setSource(nextSource)
+  }
+
+  function closeSource() {
+    setSource(null)
+    requestAnimationFrame(() => {
+      const trigger = [...document.querySelectorAll('[data-source-key]')]
+        .find(element => element.dataset.sourceKey === sourceTrigger.current)
+      trigger?.focus()
+    })
   }
 
   async function addFiles(files) {
@@ -249,7 +265,8 @@ function ChatView({ chatId, workspace, config, configError, onConfig, onRetryCon
   }
 
   return (
-    <section className="workspace-chat" aria-labelledby="workspace-title">
+    <section className={`workspace-chat${source ? ' has-citation-reader' : ''}`} aria-labelledby="workspace-title">
+      <div className="workspace-chat-main">
       <div className="workspace-scroll">
         {historyError ? (
           <div className="workspace-empty">
@@ -259,14 +276,14 @@ function ChatView({ chatId, workspace, config, configError, onConfig, onRetryCon
         ) : !results.length ? (
           <div className="workspace-empty">
             <h1 id="workspace-title">Ask your documents</h1>
-            <p>Attach project files, find a passage, or ask a question with sources.</p>
+            <p>Search and ask across your project documents.</p>
           </div>
         ) : (
           <section className="thread" aria-label="Conversation" aria-live="polite">
             <h1 id="workspace-title" className="visually-hidden">{chat?.title || 'Conversation'}</h1>
             {results.map((result, index) => (
               <div ref={index === results.length - 1 ? latestResult : null} key={result.id ?? index}>
-                <ChatMessage result={result} onSelectSource={setSource} />
+                <ChatMessage result={result} onSelectSource={openSource} />
               </div>
             ))}
           </section>
@@ -314,8 +331,9 @@ function ChatView({ chatId, workspace, config, configError, onConfig, onRetryCon
           </div>
         </form>
       </div>
+      </div>
       {documentsOpen && <WorkspacePanel title="Chat documents" onClose={() => setDocumentsOpen(false)}>{documentList}</WorkspacePanel>}
-      {source && <SourceExcerpt source={source} onClose={() => setSource(null)} />}
+      {source && <CitationReader source={source} target={{ chatId }} onClose={closeSource} />}
     </section>
   )
 }

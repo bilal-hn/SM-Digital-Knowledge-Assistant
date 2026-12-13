@@ -34,7 +34,9 @@ supports standalone chats and workspace chats with persisted transcripts.
 SQLite records workspace and chat attachments and folder-relative names while
 the underlying document index deduplicates identical bytes. A chat retrieves
 from its attachments and the attachments shared by its parent workspace.
-Global search is available through the sidebar. Document preview reads
+Global search is available through the sidebar. Chat citations open an attached
+PDF in a right-side reader at the cited page; other source types show their
+excerpt and location in the same panel. Document preview reads
 stored Chroma chunks in source order with pagination. Technical extraction scopes
 retrieval to one document and directs the answer model to report the technical
 requirements and constraints supported by the evidence. It goes through the
