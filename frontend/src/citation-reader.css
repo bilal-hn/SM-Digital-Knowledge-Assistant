@@ -46,8 +46,35 @@
 .sm-workspace .citation-pdf-loading { grid-auto-flow: column; justify-content: center; }
 .sm-workspace .citation-pdf-error p { margin: 0; }
 .sm-workspace .citation-pdf-error button { display: flex; align-items: center; gap: 7px; border: 1px solid var(--outline-variant); border-radius: 999px; padding: 8px 13px; background: var(--surface-low); color: var(--on-surface); }
-.sm-workspace .citation-text-view { flex: 1; overflow: auto; padding: 20px; }
-.sm-workspace .citation-text-view p { margin: 0; line-height: 1.7; white-space: pre-wrap; }
+.sm-workspace .citation-text-view { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.sm-workspace .citation-text-view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sm-workspace .citation-text-view p { margin: 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sm-workspace .citation-passage { padding: 12px; border-inline-start: 3px solid transparent; }
+.sm-workspace .citation-passage + .citation-passage { margin-top: 8px; }
+.sm-workspace .citation-passage.is-cited { border-inline-start-color: var(--accent); background: var(--surface-low); }
+.sm-workspace .citation-passage h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 6px;
+  color: var(--on-surface-variant);
+  font-size: .78rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.sm-workspace .citation-passage-label { color: var(--accent); }
+.sm-workspace .citation-plain-text .citation-passage p { font-family: ui-monospace, monospace; font-size: .84rem; }
+.sm-workspace .citation-text-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.sm-workspace .citation-text-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--outline-variant);
+}
+.sm-workspace .citation-text-navigation button { display: inline-flex; align-items: center; gap: 4px; font-size: .8rem; }
 .sm-workspace .citation-reader-excerpt { max-height: 28%; overflow: auto; padding: 11px 15px 14px; border-top: 1px solid var(--outline-variant); background: var(--surface-low); }
 .sm-workspace .citation-reader-excerpt span { color: var(--on-surface-variant); font-size: .76rem; font-weight: 600; }
 .sm-workspace .citation-reader-excerpt blockquote { margin: 4px 0 0; font-size: .86rem; line-height: 1.5; white-space: pre-wrap; }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileText, LoaderCircle, RotateCw, X } from 'lucide-react'
+import CitationTextPreview from './CitationTextPreview'
 import './citation-reader.css'
 
 function citedPage(location = '') {
@@ -20,6 +21,8 @@ export default function CitationReader({ source, target, onClose }) {
   const [pdfState, setPdfState] = useState({ key: '', url: '', error: false })
   const [attempt, setAttempt] = useState(0)
   const pdf = /\.pdf$/i.test(source.document_name)
+  const plainText = /\.txt$/i.test(source.document_name)
+  const textPreview = plainText || /\.docx$/i.test(source.document_name)
   const page = citedPage(source.location)
   const url = documentUrl(source, target)
   const requestKey = `${url}:${attempt}`
@@ -92,6 +95,13 @@ export default function CitationReader({ source, target, onClose }) {
         ) : (
           <div className="citation-pdf-loading" role="status"><LoaderCircle size={18} aria-hidden="true" /> Loading PDF…</div>
         )
+      ) : textPreview && (target?.chatId || target?.workspaceId) ? (
+        <CitationTextPreview
+          key={`${url}:${source.chunk_id ?? source.location}`}
+          source={source}
+          target={target}
+          plainText={plainText}
+        />
       ) : (
         <div className="citation-text-view">
           <p>{source.excerpt}</p>

@@ -52,8 +52,9 @@ export function queryDocuments(action, question, documentId, chatId, configVersi
   return jsonRequest(action, body)
 }
 
-export const getDocumentPassages = (documentId, offset, target, signal) => {
+export const getDocumentPassages = (documentId, offset, target, signal, limit) => {
   const params = new URLSearchParams({ offset: String(offset) })
+  if (limit !== undefined) params.set('limit', String(limit))
   if (target?.chatId) params.set('chat_id', target.chatId)
   if (target?.workspaceId) params.set('workspace_id', target.workspaceId)
   return request(`documents/${encodeURIComponent(documentId)}/passages?${params}`, { signal })
